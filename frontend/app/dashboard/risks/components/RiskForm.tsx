@@ -11,6 +11,7 @@ import * as z from 'zod';
 import { ArrowLeft, Save } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
+import { warnInvalidForm } from '@/lib/form-errors';
 import { useFormSubmit } from '@/hooks/useFormSubmit';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/layout';
@@ -190,7 +191,7 @@ export function RiskForm({ id }: RiskFormProps) {
           </div>
         }
       />
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-6 rounded-xl border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-6 shadow-[var(--ds-shadow-sm)]">
+      <form onSubmit={handleSubmit(onSubmit, warnInvalidForm)} className="space-y-6 rounded-xl border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-6 shadow-[var(--ds-shadow-sm)]">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--ds-color-text-secondary)]">
             Contexto e classificação

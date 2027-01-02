@@ -68,12 +68,12 @@ test('writes a failed summary when every browser shard stops before reporting', 
   }
 });
 
-test('accepts the 90 module cases emitted by the current matrix', () => {
-  const { exitCode, report } = runAggregator(90);
+test('accepts the 92 module cases emitted by the current matrix', () => {
+  const { exitCode, report } = runAggregator(92);
 
   assert.equal(exitCode, 0);
   assert.equal(report.status, 'passed');
-  assert.equal(report.routes.total, 90);
+  assert.equal(report.routes.total, 92);
   assert.equal(report.routes.failed, 0);
 });
 

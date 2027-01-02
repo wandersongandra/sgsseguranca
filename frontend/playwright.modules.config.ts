@@ -40,7 +40,7 @@ export default defineConfig({
     },
     {
       name: 'module-tst',
-      testMatch: ['**/modules-core-tst.spec.ts', '**/modules-offline.spec.ts'],
+      testMatch: ['**/modules-core-tst.spec.ts', '**/modules-offline.spec.ts', '**/modules-phone-forms.spec.ts'],
     },
     {
       name: 'module-worker',

@@ -56,7 +56,7 @@ export function MachineForm({ id }: MachineFormProps) {
     handleSubmit,
     reset,
     setFocus,
-    formState: { errors, isValid, isSubmitting },
+    formState: { errors, isSubmitting },
   } = useForm<MachineFormData>({
     resolver: zodResolver(machineSchema),
     mode: 'onBlur',
@@ -292,7 +292,7 @@ export function MachineForm({ id }: MachineFormProps) {
           </Link>
           <Button
             type="submit"
-            disabled={loading || isSubmitting || !isValid}
+            disabled={loading || isSubmitting}
             className="justify-center"
           >
             <Save className="mr-2 h-4 w-4" />

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SignatureModal } from './SignatureModal';
+import { signaturesService } from '@/services/signaturesService';
 import { processMobileImage } from '@/lib/images/process-mobile-image';
 
 jest.mock('@/lib/images/process-mobile-image', () => {
@@ -17,6 +18,10 @@ jest.mock('@/services/signaturesService', () => ({
     getSignaturePinStatus: jest.fn().mockResolvedValue({ has_pin: true }),
     setSignaturePin: jest.fn(),
   },
+}));
+
+jest.mock('@/context/AuthContext', () => ({
+  useAuth: () => ({ user: { nome: 'Técnica Ana' } }),
 }));
 
 jest.mock('@/lib/theme/read-theme-var', () => ({
@@ -301,5 +306,21 @@ describe('SignatureModal', () => {
       'data:image/png;base64,DRAWNRAWDATA',
       'drawn',
     );
+  });
+
+  it('pede o PIN de quem assina, sem criar um para quem entrou no sistema', async () => {
+    jest
+      .mocked(signaturesService.getSignaturePinStatus)
+      .mockResolvedValue({ has_pin: false });
+    const modal = (userName: string) => (
+      <SignatureModal isOpen onClose={jest.fn()} onSave={jest.fn()} userName={userName} />
+    );
+    const { rerender } = render(modal('João Pintor'));
+    fireEvent.click(screen.getByRole('button', { name: /PIN/ }));
+    expect(screen.getByText('João Pintor, digite o seu PIN para assinar')).toBeVisible();
+    expect(screen.queryByText('Salvar PIN')).not.toBeInTheDocument();
+
+    rerender(modal('Técnica Ana'));
+    expect(await screen.findByText('Salvar PIN')).toBeVisible();
   });
 });

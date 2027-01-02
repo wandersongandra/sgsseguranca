@@ -3,6 +3,7 @@ import Image from "next/image";
 import { Camera, Plus, Trash2 } from "lucide-react";
 import {
   UseFormRegister,
+  UseFormRegisterReturn,
   UseFormWatch,
   UseFormSetValue,
 } from "react-hook-form";
@@ -29,9 +30,38 @@ import {
 
 type GovernedPhotoAccessState = "loading" | "ready" | "error";
 
+type EditableTextProps = React.TextareaHTMLAttributes<HTMLTextAreaElement> & {
+  text: string | undefined;
+  canEdit: boolean;
+  fallback: string;
+  textClassName: string;
+  registration: UseFormRegisterReturn;
+};
+
+/** O texto do modelo só é lido; o que foi acrescentado aqui precisa ser escrito. */
+function EditableText({
+  text,
+  canEdit,
+  fallback,
+  textClassName,
+  registration,
+  ...field
+}: EditableTextProps) {
+  const [editable] = React.useState(canEdit || !text?.trim());
+  if (editable) return <textarea rows={2} {...field} {...registration} />;
+  return (
+    <>
+      <input type="hidden" {...registration} />
+      <div className={textClassName}>{text?.trim() || fallback}</div>
+    </>
+  );
+}
+
 interface ExecutionItemProps {
   item: ChecklistItemForm;
   index: number;
+  /** Checklist criado do zero: os textos são de quem preenche. */
+  canEditText?: boolean;
   register: UseFormRegister<ChecklistFormData>;
   watch: UseFormWatch<ChecklistFormData>;
   setValue?: UseFormSetValue<ChecklistFormData>;
@@ -52,6 +82,7 @@ export const ExecutionItem = React.memo(
   ({
     item,
     index,
+    canEditText = false,
     register,
     watch,
     setValue,
@@ -322,7 +353,7 @@ export const ExecutionItem = React.memo(
 
     return (
       <div className="rounded-[var(--ds-radius-lg)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-muted)]/22 p-4 hover:border-[var(--ds-color-warning-border)]">
-        <div className="mb-3 flex items-start justify-between gap-3">
+        <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex-1 space-y-2">
             <div className="flex items-center justify-between gap-3">
               <label className="text-xs font-semibold uppercase tracking-wide text-[var(--ds-color-text-muted)]">
@@ -338,13 +369,16 @@ export const ExecutionItem = React.memo(
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
             </div>
-            <input
-              type="hidden"
-              {...register(`itens.${index}.item`)}
+            <EditableText
+              text={item.item}
+              canEdit={canEditText}
+              fallback="Item sem descrição"
+              textClassName="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-3 text-sm leading-relaxed text-[var(--ds-color-text-primary)] whitespace-pre-wrap break-words"
+              registration={register(`itens.${index}.item`)}
+              className={fieldClassName}
+              aria-label={`Texto do item ${index + 1}`}
+              placeholder="Ex: A área possui condições adequadas?"
             />
-            <div className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-3 text-sm leading-relaxed text-[var(--ds-color-text-primary)] whitespace-pre-wrap break-words">
-              {item.item?.trim() || "Item sem descrição"}
-            </div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-[var(--ds-color-text-muted)]">
                 Tipo: {item.tipo_resposta?.replaceAll("_", "/") || "sim/nao/na"}
@@ -372,7 +406,7 @@ export const ExecutionItem = React.memo(
             </div>
           </div>
 
-          <div className="ml-2">
+          <div className="sm:ml-2">
             {hasAnswerableSubitems ? (
               <div className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-right">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--ds-color-text-muted)]">
@@ -393,14 +427,14 @@ export const ExecutionItem = React.memo(
         </div>
 
         <div className="mb-3 rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] p-3">
-          <div className="mb-2 flex items-center justify-between">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-semibold uppercase tracking-wide text-[var(--ds-color-text-secondary)]">
               Subitens / alternativas
             </p>
             <button
               type="button"
               onClick={addSubitem}
-              className="inline-flex items-center gap-1 rounded-[var(--ds-radius-sm)] border border-[var(--ds-color-border-default)] px-2 py-1 text-xs font-medium text-[var(--ds-color-text-secondary)] motion-safe:transition-colors hover:bg-[var(--ds-color-surface-muted)]"
+              className="inline-flex shrink-0 items-center gap-1 rounded-[var(--ds-radius-sm)] border border-[var(--ds-color-border-default)] px-2 py-1 text-xs font-medium text-[var(--ds-color-text-secondary)] motion-safe:transition-colors hover:bg-[var(--ds-color-surface-muted)]"
             >
               <Plus className="h-3.5 w-3.5" />
               Adicionar
@@ -418,24 +452,27 @@ export const ExecutionItem = React.memo(
 
               return (
               <div
-                key={`subitem-${index}-${subitemIndex}`}
+                key={subitem?.id ?? `subitem-${index}-${subitemIndex}`}
                 className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-muted)]/16 p-3"
               >
                 <div className="grid grid-cols-[auto,1fr,auto] items-center gap-2">
                   <span className="text-xs font-semibold text-[var(--ds-color-text-muted)]">
                     {toAlphabeticalLabel(subitemIndex)}
                   </span>
-                  <input
-                    type="hidden"
-                    {...register(
+                  <EditableText
+                    text={subitem?.texto}
+                    canEdit={canEditText}
+                    fallback="Subitem sem descrição"
+                    textClassName="rounded-[var(--ds-radius-sm)] border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-sm leading-relaxed text-[var(--ds-color-text-primary)] whitespace-pre-wrap break-words"
+                    registration={register(
                       `itens.${index}.subitens.${subitemIndex}.texto` as Parameters<
                         typeof register
                       >[0],
                     )}
+                    className={fieldClassName}
+                    aria-label={`Texto do subitem ${toAlphabeticalLabel(subitemIndex)} do item ${index + 1}`}
+                    placeholder="Ex: Cobertura adequada"
                   />
-                  <div className="rounded-[var(--ds-radius-sm)] border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-sm leading-relaxed text-[var(--ds-color-text-primary)] whitespace-pre-wrap break-words">
-                    {subitem?.texto?.trim() || "Subitem sem descrição"}
-                  </div>
                   <button
                     type="button"
                     onClick={() => removeSubitem(subitemIndex)}

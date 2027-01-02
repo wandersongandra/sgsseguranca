@@ -2204,7 +2204,7 @@ export function PtForm({ id }: PtFormProps) {
             }
             window.scrollTo({ top: 0, behavior: 'smooth' });
           })}
-          className="grid gap-6 xl:grid-cols-[280px_minmax(0,1fr)]"
+          className="grid grid-cols-1 gap-6 xl:grid-cols-[280px_minmax(0,1fr)]"
         >
           {ptReadOnlyMessage ? (
             <div
@@ -2372,7 +2372,7 @@ export function PtForm({ id }: PtFormProps) {
 
           <fieldset
             disabled={isPtReadOnly}
-            className={cn('space-y-6', isPtReadOnly && 'opacity-80')}
+            className={cn('min-w-0 space-y-6', isPtReadOnly && 'opacity-80')}
           >
             <div className="ds-form-section">
               <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">

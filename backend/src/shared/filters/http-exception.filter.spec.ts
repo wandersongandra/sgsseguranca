@@ -239,4 +239,37 @@ describe('AllExceptionsFilter', () => {
     expect(jsonPayload.errorCode).toBe('UNPROCESSABLE_ENTITY');
     expect(jsonPayload.error.code).toBe('CHECK_CONSTRAINT_VIOLATION');
   });
+
+  it('explica quando o banco recusa gravar fora das obras da pessoa', () => {
+    const status = jest.fn().mockReturnThis();
+    const json = jest.fn();
+    const request = {
+      url: '/checklists',
+      method: 'POST',
+      requestId: 'req-check',
+    };
+    const host = {
+      switchToHttp: () => ({
+        getRequest: () => request,
+        getResponse: () => ({ status, json }),
+      }),
+    } as ArgumentsHost;
+
+    filter.catch(
+      new QueryFailedError('INSERT INTO checklists', [], {
+        code: '42501',
+        message:
+          'new row violates row-level security policy "site_scope" for table "checklists"',
+      } as never),
+      host,
+    );
+
+    const jsonPayload = getFirstMockArg<TestErrorResponsePayload>(json);
+    expect(status).toHaveBeenCalledWith(HttpStatus.FORBIDDEN);
+    expect(jsonPayload.errorCode).toBe('FORBIDDEN');
+    expect(jsonPayload.error.code).toBe('SITE_OUT_OF_SCOPE');
+    expect(jsonPayload.message).toBe(
+      'Escolha uma obra à qual você tem acesso e salve de novo.',
+    );
+  });
 });

@@ -7,6 +7,7 @@ import { PenTool, Upload, Camera, Check, RefreshCw, ShieldCheck } from 'lucide-r
 import SignatureCanvas from 'react-signature-canvas';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { useAuth } from '@/context/AuthContext';
 import {
   ModalBody,
   ModalFooter,
@@ -67,7 +68,12 @@ const timerRef = useRef<number | undefined>(undefined);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [processingImage, setProcessingImage] = useState(false);
   const [pin, setPin] = useState('');
-  const [hasPin, setHasPin] = useState<boolean | null>(null);
+  const [ownPin, setHasPin] = useState<boolean | null>(null);
+  const { user } = useAuth();
+  // Quem assina no aparelho de outra pessoa usa o próprio PIN. Criar um aqui
+  // trocaria o PIN de quem entrou no sistema.
+  const isSomeoneElse = Boolean(user?.nome) && userName !== user?.nome;
+  const hasPin = isSomeoneElse || ownPin;
   const [newPin, setNewPin] = useState('');
   const [settingPin, setSettingPin] = useState(false);
   const [pinPassword, setPinPassword] = useState('');
@@ -477,7 +483,9 @@ useEffect(() => {
                   <div className="flex w-full flex-col items-center gap-3">
                     <ShieldCheck className="h-10 w-10 text-[var(--ds-color-action-primary)]" />
                     <p className="text-sm font-medium text-[var(--ds-color-text-secondary)]">
-                      Digite seu PIN para assinar
+                      {isSomeoneElse
+                        ? `${userName}, digite o seu PIN para assinar`
+                        : 'Digite seu PIN para assinar'}
                     </p>
                     <input
                       type="password"
@@ -499,7 +507,7 @@ useEffect(() => {
           </div>
         </ModalBody>
 
-        <ModalFooter className="items-center justify-between">
+        <ModalFooter className="flex-wrap items-center justify-between gap-3">
           <Button
             type="button"
             variant="outline"

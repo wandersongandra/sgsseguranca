@@ -19,6 +19,7 @@ import {
   Users,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { warnInvalidForm } from '@/lib/form-errors';
 import { Button } from '@/components/ui/button';
 import { MetricCard } from '@/components/ui/metric-card';
 import { StatusPill } from '@/components/ui/status-pill';
@@ -166,7 +167,7 @@ export function ArrForm({ id }: ArrFormProps) {
     watch,
     setValue,
     getValues,
-    formState: { errors, isValid, isSubmitting },
+    formState: { errors, isSubmitting },
   } = useForm<ArrFormData>({
     resolver: zodResolver(arrSchema),
     mode: 'onBlur',
@@ -601,7 +602,7 @@ export function ArrForm({ id }: ArrFormProps) {
   }
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="mx-auto max-w-6xl pb-10">
+    <form onSubmit={handleSubmit(onSubmit, warnInvalidForm)} className="mx-auto max-w-6xl pb-10">
       {hasDraft && !fetching ? (
         <InlineCallout
           title="Rascunho não salvo encontrado"
@@ -778,7 +779,7 @@ export function ArrForm({ id }: ArrFormProps) {
                 size="lg"
                 className="w-full sm:w-auto"
                 loading={saving || isSubmitting}
-                disabled={isReadOnly || !isValid}
+                disabled={isReadOnly}
               >
                 {!saving && !isSubmitting ? <Save className="h-4 w-4" /> : null}
                 {id ? 'Salvar alterações' : 'Salvar ARR'}

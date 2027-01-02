@@ -45,6 +45,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import Link from "next/link";
+import { warnInvalidForm } from "@/lib/form-errors";
 import { toast } from "sonner";
 
 import { useAuth } from "@/context/AuthContext";
@@ -905,6 +906,13 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
     return `/dashboard/sst-agent?${params.toString()}`;
   }, [activeChecklistId, descricaoValue, selectedSiteId, tituloValue]);
 
+  // As listas chegam depois do valor: sem isto o campo parece vazio.
+  useEffect(() => {
+    setValue("company_id", getValues("company_id"));
+    setValue("site_id", getValues("site_id"));
+    setValue("inspetor_id", getValues("inspetor_id"));
+  }, [companies, users, sites, getValues, setValue]);
+
   // Load Data
   useEffect(() => {
     let cancelled = false;
@@ -1739,7 +1747,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
       if (saved) {
         savedChecklist = saved as Checklist;
       }
-    })();
+    }, warnInvalidForm)();
 
     if (
       (savedChecklist as (Checklist & { offlineQueued?: boolean }) | null)
@@ -2235,12 +2243,12 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
       </div>
 
       <form
-        onSubmit={handleSubmit(onSubmit)}
+        onSubmit={handleSubmit(onSubmit, warnInvalidForm)}
         className="space-y-6 print:space-y-4"
       >
         <fieldset
           disabled={isFinalized}
-          className={`space-y-6 ${isFinalized ? "opacity-75" : ""}`}
+          className={`min-w-0 space-y-6 ${isFinalized ? "opacity-75" : ""}`}
         >
           {/* Dados Principais */}
           <div className={`${panelClassName} p-6`}>
@@ -2824,6 +2832,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
                           key={field._formId}
                           item={item as ChecklistItemForm}
                           index={index}
+                          canEditText={!id && !isTemplateFillFlow}
                           register={register}
                           watch={watch}
                           setValue={setValue}
@@ -2928,7 +2937,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
 
         {/* Rodapé de Ações */}
         <div
-          className={`print:hidden ${isFieldMode ? "sticky bottom-4 z-10 rounded-[var(--ds-radius-xl)] border border-[var(--ds-color-border-strong)] bg-[var(--ds-color-surface-elevated)]/95 p-4 shadow-[var(--ds-shadow-lg)] backdrop-blur" : "flex items-center justify-end gap-3"}`}
+          className={`print:hidden ${isFieldMode ? "sticky bottom-4 z-10 rounded-[var(--ds-radius-xl)] border border-[var(--ds-color-border-strong)] bg-[var(--ds-color-surface-elevated)]/95 p-4 shadow-[var(--ds-shadow-lg)] backdrop-blur" : "flex flex-wrap items-center justify-end gap-3"}`}
         >
           {isFieldMode ? (
             <div className="mb-3">
@@ -2945,7 +2954,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
             className={
               isFieldMode
                 ? "grid grid-cols-2 gap-3"
-                : "flex items-center justify-end gap-3"
+                : "flex flex-wrap items-center justify-end gap-3"
             }
           >
             <Link

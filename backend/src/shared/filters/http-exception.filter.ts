@@ -35,6 +35,10 @@ interface AuthenticatedRequest extends Request {
   };
 }
 
+/** O banco recusou gravar fora da empresa ou das obras de quem pediu. */
+const isRowSecurityViolation = (error: Error & { code?: string }): boolean =>
+  error.code === '42501' && error.message.includes('row-level security');
+
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger('HTTP');
@@ -91,6 +95,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
           dbError.code === '23503'
             ? 'FOREIGN_KEY_VIOLATION'
             : 'CHECK_CONSTRAINT_VIOLATION';
+      } else if (isRowSecurityViolation(dbError)) {
+        status = HttpStatus.FORBIDDEN;
+        code = 'SITE_OUT_OF_SCOPE';
       } else {
         status = HttpStatus.BAD_REQUEST;
         code = 'DATABASE_ERROR';
@@ -98,7 +105,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
       // Em produção: mensagem genérica para não revelar estrutura do banco.
       // Em desenvolvimento: mensagem específica para facilitar depuração.
-      if (isProduction) {
+      if (code === 'SITE_OUT_OF_SCOPE') {
+        message = 'Escolha uma obra à qual você tem acesso e salve de novo.';
+      } else if (isProduction) {
         message = 'Erro ao processar dados. Tente novamente.';
       } else {
         if (dbError.code === '23505') {

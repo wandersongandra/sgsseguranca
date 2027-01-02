@@ -238,6 +238,17 @@ function buildExportFileName(
   return `RELATORIO_FOTOGRAFICO_${base || "documento"}_${stamp}.${exportType === "pdf" ? "pdf" : "docx"}`;
 }
 
+const REQUIRED_FIELDS = {
+  client_name: "Cliente",
+  project_name: "Obra / projeto",
+  activity_type: "Tipo de atividade",
+  start_date: "Data da inspeção",
+  start_time: "Horário início",
+  end_time: "Horário término",
+  responsible_name: "Responsável pelo relatório",
+  contractor_company: "Empresa executora",
+} as const;
+
 export function PhotographicReportWorkspace({
   mode,
   reportId,
@@ -507,6 +518,14 @@ export function PhotographicReportWorkspace({
   }
 
   async function handleCreateReport() {
+    const missing = Object.entries(REQUIRED_FIELDS).find(
+      ([field]) => !form[field as keyof typeof REQUIRED_FIELDS].trim(),
+    );
+    if (missing) {
+      toast.error(`Preencha o campo ${missing[1]} antes de criar o relatório.`);
+      return;
+    }
+
     try {
       setSaving(true);
       const created = await photographicReportsService.create(

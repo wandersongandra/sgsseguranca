@@ -87,4 +87,35 @@ describe('ExecutionItem', () => {
     radio.focus();
     expect(radio).toHaveFocus();
   });
+
+  it.each([
+    ['criado do zero', { canEditText: true }, item],
+    ['com item acrescentado ao modelo', {}, { ...item, item: '' }],
+  ])('deixa escrever o item no checklist %s', (_label, props, blankItem) => {
+    const register = jest.fn((name: string) => ({ name })) as unknown as
+      UseFormRegister<ChecklistFormData>;
+    const view = (current: ChecklistItemForm) => (
+      <ExecutionItem
+        item={current}
+        index={0}
+        register={register}
+        watch={jest.fn() as unknown as UseFormWatch<ChecklistFormData>}
+        {...props}
+      />
+    );
+    const { rerender } = render(view(blankItem));
+    // Continua um campo depois da primeira letra.
+    rerender(view({ ...blankItem, item: 'G' }));
+
+    expect(screen.getByLabelText('Texto do item 1')).toHaveAttribute(
+      'name',
+      'itens.0.item',
+    );
+  });
+
+  it('mostra só para leitura o texto que veio do modelo', () => {
+    renderExecutionItem();
+    expect(screen.queryByLabelText('Texto do item 3')).not.toBeInTheDocument();
+    expect(screen.getByText('Verificar proteção da máquina')).toBeVisible();
+  });
 });
