@@ -4,7 +4,7 @@ import { logger } from "@/lib/logger";
 import { selectedTenantStore } from "@/lib/selectedTenantStore";
 import { sessionStore } from "@/lib/sessionStore";
 import { sitesService, type Site } from "@/services/sitesService";
-import { usersService, type User } from "@/services/usersService";
+import { usersService, type PersonOption } from "@/services/usersService";
 import {
   createTenantPermissionScope,
   TenantRequestGate,
@@ -31,7 +31,7 @@ export function useRdoTenantReferenceData({
   );
   const [sites, setSites] = useState<Site[]>([]);
   const [sitesLoaded, setSitesLoaded] = useState(false);
-  const [users, setUsers] = useState<User[]>([]);
+  const [users, setUsers] = useState<PersonOption[]>([]);
 
   const referenceDataScopeRef = useRef<string | null>(null);
   const usersScopeRef = useRef<string | null>(null);
@@ -145,7 +145,7 @@ export function useRdoTenantReferenceData({
     const requestToken = usersRequestGateRef.current.start(nextScope);
     const loadPromise = (async () => {
       try {
-        const usersResult = await usersService.findAll(activeCompanyId);
+        const usersResult = await usersService.listOptions(activeCompanyId);
         if (!usersRequestGateRef.current.isCurrent(requestToken, nextScope)) {
           return;
         }

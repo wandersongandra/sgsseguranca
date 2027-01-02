@@ -1,8 +1,13 @@
 import api from "@/lib/api";
-import { fetchAllPages, PaginatedResponse } from "./pagination";
+import {
+  clearFetchAllPagesCache,
+  fetchAllPages,
+  PaginatedResponse,
+} from "./pagination";
 
 const MAX_USERS_PAGE_LIMIT = 100;
-const MAX_USERS_FETCH_ALL_PAGES = 500;
+/** Tamanho fixo da página de `/users/options`, definido no servidor. */
+const PERSON_OPTIONS_PAGE_SIZE = 1000;
 
 export const UserIdentityType = {
   SYSTEM_USER: "system_user",
@@ -87,6 +92,14 @@ export interface User {
   created_at: string;
   updated_at: string;
 }
+
+/** Pessoa para escolha em formulário: sem CPF, e-mail nem dados de acesso. */
+export type PersonOption = Pick<
+  User,
+  "id" | "nome" | "funcao" | "company_id" | "site_id" | "site_ids"
+> & {
+  profile?: Pick<Profile, "nome"> | null;
+};
 
 export interface RemovedUser {
   id: string;
@@ -250,23 +263,27 @@ export const usersService = {
     return response.data;
   },
 
-  findAll: async (companyId?: string, siteId?: string) => {
-    try {
-      const data = await fetchAllPages({
-        fetchPage: (page, limit) =>
-          usersService.findPaginated({ page, limit, companyId, siteId }),
-        limit: 100,
-        maxPages: MAX_USERS_FETCH_ALL_PAGES,
-        batchSize: 3,
-        cacheKey: `GET:/users?page=*&limit=100&company_id=${
-          companyId || "all"
-        }&site_id=${siteId || "all"}`,
-      });
-      return data;
-    } catch (error) {
-      throw error;
-    }
-  },
+  /**
+   * Todas as pessoas que podem ser escolhidas num formulário, em poucos pedidos
+   * (três para 3.000 pessoas). Sem obra, a empresa inteira.
+   */
+  listOptions: (companyId?: string, siteId?: string): Promise<PersonOption[]> =>
+    fetchAllPages({
+      fetchPage: async (page) => {
+        const response = await api.get<PaginatedResponse<PersonOption>>(
+          "/users/options",
+          {
+            params: { page, ...(siteId ? { site_id: siteId } : {}) },
+            headers: companyId ? { "x-company-id": companyId } : {},
+          },
+        );
+        return response.data;
+      },
+      limit: PERSON_OPTIONS_PAGE_SIZE,
+      cacheKey: `GET:/users/options?page=*&company_id=${
+        companyId || "all"
+      }&site_id=${siteId || "all"}`,
+    }),
 
   findOne: async (id: string, companyId?: string) => {
     try {
@@ -314,6 +331,7 @@ export const usersService = {
     const { company_id, ...body } = data;
     const headers = company_id ? { "x-company-id": company_id } : {};
     const response = await api.post<User>("/users", body, { headers });
+    clearFetchAllPagesCache();
     return response.data;
   },
 
@@ -321,6 +339,7 @@ export const usersService = {
     const { company_id, ...body } = data;
     const headers = company_id ? { "x-company-id": company_id } : {};
     const response = await api.patch<User>(`/users/${id}`, body, { headers });
+    clearFetchAllPagesCache();
     return response.data;
   },
 
@@ -350,6 +369,7 @@ export const usersService = {
       ...(companyId ? { "x-company-id": companyId } : {}),
     };
     await api.patch(`/users/${id}/gdpr-erasure`, undefined, { headers });
+    clearFetchAllPagesCache();
   },
 
   exportMyData: async (stepUpToken: string): Promise<ExportMyDataResponse> => {
@@ -365,6 +385,7 @@ export const usersService = {
       ...(companyId ? { "x-company-id": companyId } : {}),
     };
     await api.delete(`/users/${id}`, { headers });
+    clearFetchAllPagesCache();
   },
 
   /** Atualiza o consentimento do usuário autenticado para processamento por IA (LGPD). */

@@ -115,3 +115,15 @@ export class RemovedUserResponseDto {
   @Expose()
   deleted_at: Date;
 }
+
+/** Só o que um formulário precisa para mostrar e filtrar pessoas. */
+export class UserOptionResponseDto {
+  id: string;
+  nome: string;
+  funcao: string | null;
+  company_id: string;
+  site_id: string | null;
+  site_ids: string[];
+  profile: { id: string; nome: string } | null;
+  status: boolean;
+}

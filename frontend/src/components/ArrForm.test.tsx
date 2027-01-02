@@ -86,7 +86,7 @@ const findArrOneMock = jest.fn();
 const findCompaniesPaginatedMock = jest.fn();
 const findCompanyOneMock = jest.fn();
 const findSitesPaginatedMock = jest.fn();
-const findUsersPaginatedMock = jest.fn();
+const listPeopleMock = jest.fn();
 
 jest.mock('@/services/arrsService', () => ({
   arrsService: {
@@ -136,7 +136,7 @@ jest.mock('@/services/sitesService', () => ({
 
 jest.mock('@/services/usersService', () => ({
   usersService: {
-    findPaginated: (...args: unknown[]) => findUsersPaginatedMock(...args),
+    listOptions: (...args: unknown[]) => listPeopleMock(...args),
   },
 }));
 
@@ -191,10 +191,7 @@ describe('ArrForm — obra removida e carregamento tardio', () => {
       id: 'company-1',
       razao_social: 'Empresa Teste',
     });
-    findUsersPaginatedMock.mockResolvedValue({
-      data: [{ id: 'user-1', nome: 'Responsável 1', company_id: 'company-1' }],
-      lastPage: 1,
-    });
+    listPeopleMock.mockResolvedValue([{ id: 'user-1', nome: 'Responsável 1', company_id: 'company-1' }]);
   });
 
   it('exibe a obra armazenada quando as opções de sites carregam depois do documento', async () => {

@@ -38,6 +38,7 @@ import { TenantGuard } from '../../shared/guards/tenant.guard';
 import { CreateUserDto } from './dto/create-user.dto';
 import {
   FindRemovedUsersQueryDto,
+  FindUserOptionsQueryDto,
   FindUsersQueryDto,
 } from './dto/find-users-query.dto';
 import { UpdateUserDetailsDto } from './dto/update-user-details.dto';
@@ -45,6 +46,7 @@ import { UpdateAiConsentDto } from './dto/update-ai-consent.dto';
 import { WorkerCpfLookupDto } from './dto/worker-cpf-lookup.dto';
 import {
   RemovedUserResponseDto,
+  UserOptionResponseDto,
   UserResponseDto,
 } from './dto/user-response.dto';
 import { ExportMyDataResponseDto } from './dto/export-my-data-response.dto';
@@ -248,6 +250,26 @@ export class UsersController {
       siteId: query.site_id || undefined,
       identityType: query.identity_type,
       accessStatus: query.access_status,
+    });
+  }
+
+  @Get('options')
+  @Authorize('can_view_users')
+  @ApiOperation({
+    summary: 'Listar pessoas para escolha em formulários (sem CPF nem e-mail)',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Página de tamanho fixo com os dados mínimos de cada pessoa',
+  })
+  @ApiResponse({ status: 401, description: 'Não autenticado' })
+  @ApiResponse({ status: 403, description: 'Sem permissão' })
+  findOptions(
+    @Query() query: FindUserOptionsQueryDto,
+  ): Promise<OffsetPage<UserOptionResponseDto>> {
+    return this.usersService.findOptions({
+      page: query.page,
+      siteId: query.site_id || undefined,
     });
   }
 

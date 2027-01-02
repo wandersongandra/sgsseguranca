@@ -9,7 +9,7 @@ import {
   OS_STATUS_LABEL,
   OS_ALLOWED_TRANSITIONS,
 } from '@/services/serviceOrdersService';
-import { usersService } from '@/services/usersService';
+import { usersService, type PersonOption } from '@/services/usersService';
 import { sitesService } from '@/services/sitesService';
 import { downloadExcel } from '@/lib/download-excel';
 import {
@@ -114,16 +114,11 @@ function getOrderStatusTone(status: string): StatusTone {
 async function fetchUsersForServiceOrderSite(
   siteId: string,
   responsavelId: string,
-): Promise<User[]> {
+): Promise<PersonOption[]> {
   if (!siteId) {
     return [];
   }
-  const usersPage = await usersService.findPaginated({
-    page: 1,
-    limit: 100,
-    siteId,
-  });
-  const baseUsers = usersPage.data as User[];
+  const baseUsers = await usersService.listOptions(undefined, siteId);
   if (!responsavelId || baseUsers.some((entry) => entry.id === responsavelId)) {
     return dedupeById(baseUsers);
   }
@@ -382,7 +377,7 @@ export default function ServiceOrdersPage() {
   }, [lastPage, setPage]);
   const [filterStatus, setFilterStatus] = useState('');
   const [filterSite, setFilterSite] = useState('');
-  const [users, setUsers] = useState<User[]>([]);
+  const [users, setUsers] = useState<PersonOption[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
   const [storedSite, setStoredSite] = useState<Site | null>(null);
   const [sitesLoaded, setSitesLoaded] = useState(false);

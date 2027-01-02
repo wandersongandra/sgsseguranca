@@ -19,7 +19,7 @@ import {
 import { Inject, forwardRef } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository, DeepPartial } from 'typeorm';
+import { In, Repository, DeepPartial, SelectQueryBuilder } from 'typeorm';
 import { plainToClass } from 'class-transformer';
 import { User } from './entities/user.entity';
 import { UserSite } from './entities/user-site.entity';
@@ -32,6 +32,7 @@ import { CpfUtil } from '../../shared/utils/cpf.util';
 import { USER_WITH_PASSWORD_FIELDS } from './constants/user-fields.constant';
 import {
   RemovedUserResponseDto,
+  UserOptionResponseDto,
   UserResponseDto,
 } from './dto/user-response.dto';
 import { ExportMyDataResponseDto } from './dto/export-my-data-response.dto';
@@ -137,6 +138,9 @@ const DATA_PORTABILITY_LIMITATIONS = [
       'Logs podem conter dados de outros usuários, segredos operacionais e evidências de segurança; a exportação automática retorna inventário, não payload bruto.',
   },
 ] as const;
+
+/** 3.000 pessoas em três pedidos. */
+export const USER_OPTIONS_PAGE_SIZE = 1000;
 
 const ROLE_ADMIN_EMPRESA = Role.ADMIN_EMPRESA as string;
 const ROLE_TST = Role.TST as string;
@@ -842,21 +846,13 @@ export class UsersService {
     }));
   }
 
-  async findPaginated(opts?: {
-    page?: number;
-    limit?: number;
-    search?: string;
-    siteId?: string;
-    identityType?: UserIdentityType;
-    accessStatus?: UserAccessStatus;
-  }): Promise<OffsetPage<UserResponseDto>> {
+  private resolvePeopleScope(siteId?: string) {
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
       'usuarios',
       { allowMissingSiteScope: true },
     );
-    const tenantId = scope.companyId;
-    const requestedSiteId = opts?.siteId?.trim() || undefined;
+    const requestedSiteId = siteId?.trim() || undefined;
     if (
       requestedSiteId &&
       !scope.hasCompanyWideAccess &&
@@ -864,25 +860,18 @@ export class UsersService {
     ) {
       throw new ForbiddenException('Obra fora do escopo do usuário atual.');
     }
-    const { page, limit, skip } = normalizeOffsetPagination(opts, {
-      defaultLimit: 20,
-      maxLimit: 100,
-    });
+    return { scope, tenantId: scope.companyId, requestedSiteId };
+  }
 
-    const qb = this.usersRepository
-      .createQueryBuilder('user')
-      .leftJoinAndSelect('user.company', 'company')
-      .leftJoinAndSelect('user.site', 'site')
-      .leftJoinAndSelect('user.site_links', 'siteLinks')
-      .leftJoinAndSelect('siteLinks.site', 'linkedSite')
-      .leftJoinAndSelect('user.profile', 'profile')
-      .addSelect('user.cpf_ciphertext')
-      .addSelect('user.cpf_hash')
-      .where('user.deleted_at IS NULL')
-      .skip(skip)
-      .take(limit)
-      .orderBy('user.nome', 'ASC');
-
+  /** Exige os aliases `user` e `siteLinks` na consulta. */
+  private applyPeopleScope(
+    qb: SelectQueryBuilder<User>,
+    {
+      scope,
+      tenantId,
+      requestedSiteId,
+    }: ReturnType<UsersService['resolvePeopleScope']>,
+  ): void {
     if (tenantId) {
       qb.andWhere('user.company_id = :tenantId', { tenantId });
     }
@@ -919,6 +908,42 @@ export class UsersService {
     }
     // No site filter: non-superadmin users without a site assignment see all
     // company users — tenant isolation is guaranteed by the company_id filter above.
+  }
+
+  async findPaginated(opts?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    siteId?: string;
+    identityType?: UserIdentityType;
+    accessStatus?: UserAccessStatus;
+  }): Promise<OffsetPage<UserResponseDto>> {
+    const { scope, tenantId, requestedSiteId } = this.resolvePeopleScope(
+      opts?.siteId,
+    );
+    const { page, limit, skip } = normalizeOffsetPagination(opts, {
+      defaultLimit: 20,
+      maxLimit: 100,
+    });
+
+    const qb = this.usersRepository
+      .createQueryBuilder('user')
+      .leftJoinAndSelect('user.company', 'company')
+      .leftJoinAndSelect('user.site', 'site')
+      .leftJoinAndSelect('user.site_links', 'siteLinks')
+      .leftJoinAndSelect('siteLinks.site', 'linkedSite')
+      .leftJoinAndSelect('user.profile', 'profile')
+      .addSelect('user.cpf_ciphertext')
+      .addSelect('user.cpf_hash')
+      .where('user.deleted_at IS NULL')
+      .skip(skip)
+      .take(limit)
+      .orderBy('user.nome', 'ASC')
+      // Nomes repetidos sem desempate podem trocar de página entre um pedido e
+      // outro: alguém apareceria duas vezes e outra pessoa, nenhuma.
+      .addOrderBy('user.id', 'ASC');
+
+    this.applyPeopleScope(qb, { scope, tenantId, requestedSiteId });
 
     if (opts?.identityType) {
       qb.andWhere('user.identity_type = :identityType', {
@@ -980,6 +1005,78 @@ export class UsersService {
     });
     const data = users.map((user) => plainToClass(UserResponseDto, user));
     return toOffsetPage(data, total, page, limit);
+  }
+
+  /**
+   * Lista leve para escolher pessoas num formulário: a empresa inteira em
+   * poucas páginas, sem CPF, e-mail nem dados de acesso. O tamanho da página é
+   * fixo aqui; o navegador não escolhe.
+   */
+  async findOptions(opts?: {
+    page?: number;
+    siteId?: string;
+  }): Promise<OffsetPage<UserOptionResponseDto>> {
+    const peopleScope = this.resolvePeopleScope(opts?.siteId);
+    const { page, limit, skip } = normalizeOffsetPagination(
+      { page: opts?.page },
+      {
+        defaultLimit: USER_OPTIONS_PAGE_SIZE,
+        maxLimit: USER_OPTIONS_PAGE_SIZE,
+      },
+    );
+
+    const qb = this.usersRepository
+      .createQueryBuilder('user')
+      .select([
+        'user.id',
+        'user.nome',
+        'user.funcao',
+        'user.company_id',
+        'user.site_id',
+        'user.status',
+      ])
+      .leftJoin('user.site_links', 'siteLinks')
+      .addSelect(['siteLinks.id', 'siteLinks.site_id'])
+      .leftJoin('user.profile', 'profile')
+      .addSelect(['profile.id', 'profile.nome'])
+      .where('user.deleted_at IS NULL')
+      .orderBy('user.nome', 'ASC')
+      .addOrderBy('user.id', 'ASC')
+      .skip(skip)
+      .take(limit);
+
+    this.applyPeopleScope(qb, peopleScope);
+
+    const [users, total] = await qb.getManyAndCount();
+    const data = users.map((user) => ({
+      id: user.id,
+      nome: user.nome,
+      funcao: user.funcao ?? null,
+      company_id: user.company_id,
+      site_id: user.site_id ?? null,
+      site_ids: this.normalizeUserSiteIds(
+        user.site_links?.map((link) => link.site_id),
+        user.site_id,
+      ),
+      profile: user.profile
+        ? { id: user.profile.id, nome: user.profile.nome }
+        : null,
+      status: user.status,
+    }));
+    return toOffsetPage(data, total, page, limit);
+  }
+
+  /** Listas de apoio dos módulos: sem busca nem `limit`, usa a lista leve. */
+  findLookupPeople(
+    query: { page?: number; limit?: number; search?: string } = {},
+  ): Promise<OffsetPage<UserOptionResponseDto | UserResponseDto>> {
+    return query.limit || query.search
+      ? this.findPaginated({
+          page: query.page ?? 1,
+          limit: query.limit ?? 100,
+          search: query.search || undefined,
+        })
+      : this.findOptions({ page: query.page });
   }
 
   async findAll(page = 1, limit = 20): Promise<OffsetPage<UserResponseDto>> {

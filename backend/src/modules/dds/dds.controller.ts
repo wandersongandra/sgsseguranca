@@ -402,7 +402,7 @@ export class DdsController {
   ) {
     return this.ddsService.listPeople({
       page: page ? Number(page) : 1,
-      limit: limit ? Number(limit) : 20,
+      limit: limit ? Number(limit) : undefined,
       siteId,
     });
   }

@@ -43,7 +43,7 @@ import {
   type ArrMutationInput,
 } from '@/services/arrsService';
 import { sitesService, type Site } from '@/services/sitesService';
-import { usersService, type User } from '@/services/usersService';
+import { usersService, type PersonOption } from '@/services/usersService';
 import { getFormErrorMessage } from '@/lib/error-handler';
 import { selectedTenantStore } from '@/lib/selectedTenantStore';
 import { sessionStore } from '@/lib/sessionStore';
@@ -147,7 +147,7 @@ export function ArrForm({ id }: ArrFormProps) {
   const [companies, setCompanies] = useState<Company[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
   const [sitesLoadedCompanyId, setSitesLoadedCompanyId] = useState<string | null>(null);
-  const [users, setUsers] = useState<User[]>([]);
+  const [users, setUsers] = useState<PersonOption[]>([]);
   const [currentArr, setCurrentArr] = useState<Arr | null>(null);
   const [isMailModalOpen, setIsMailModalOpen] = useState(false);
   const [selectedDoc, setSelectedDoc] = useState<{
@@ -490,18 +490,16 @@ export function ArrForm({ id }: ArrFormProps) {
         return;
       }
 
-      const usersResult = await usersService.findPaginated({
-        page: 1,
-        limit: 100,
-        companyId: selectedCompanyId,
-        siteId: selectedSiteId || undefined,
-      });
+      const usersResult = await usersService.listOptions(
+        selectedCompanyId,
+        selectedSiteId || undefined,
+      );
 
       if (cancelled) {
         return;
       }
 
-      setUsers(usersResult.data);
+      setUsers(usersResult);
     }
 
     void loadCompanyUsers();

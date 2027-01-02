@@ -127,11 +127,12 @@ export const epiAssignmentsService = {
 
   findAllLookupUsers: async (search?: string): Promise<EpiLookupUser[]> => {
     return fetchAllPages({
-      fetchPage: (page, limit) =>
-        epiAssignmentsService.findLookupUsers({ page, limit, search }),
-      limit: 100,
+      // Sem busca, o servidor devolve 1.000 por página; com busca, 100.
+      fetchPage: (page) =>
+        epiAssignmentsService.findLookupUsers({ page, search }),
+      limit: search ? 100 : 1000,
       maxPages: 50,
-      cacheKey: `GET:/epi-assignments/lookups/users?page=*&limit=100&search=${
+      cacheKey: `GET:/epi-assignments/lookups/users?page=*&search=${
         search || 'all'
       }`,
     });

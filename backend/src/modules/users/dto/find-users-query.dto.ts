@@ -90,3 +90,17 @@ export class FindRemovedUsersQueryDto {
   @IsUUID('4')
   site_id?: string;
 }
+
+export class FindUserOptionsQueryDto {
+  @IsOptional()
+  @Transform(toOptionalInt)
+  @IsInt()
+  @Min(1)
+  @Max(10000)
+  page?: number;
+
+  @IsOptional()
+  @Transform(trimOptionalString)
+  @IsUUID('4')
+  site_id?: string;
+}

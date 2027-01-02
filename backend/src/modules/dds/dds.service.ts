@@ -89,6 +89,7 @@ import { VersionConflictException } from '../../shared/exceptions/conflict.excep
 
 export const DDS_DOMAIN_METRICS = 'DDS_DOMAIN_METRICS';
 
+const DDS_PEOPLE_PAGE_SIZE = 1000;
 const TEAM_PHOTO_SIGNATURE_PREFIX = 'team_photo';
 const TEAM_PHOTO_REUSE_JUSTIFICATION_TYPE = 'team_photo_reuse_justification';
 
@@ -397,8 +398,9 @@ export class DdsService {
     });
     const tenantId = scope.companyId;
     const { page, limit, skip } = normalizeOffsetPagination(opts, {
-      defaultLimit: 20,
-      maxLimit: 100,
+      // Sem `limit`, a empresa inteira em poucas páginas (campos mínimos).
+      defaultLimit: DDS_PEOPLE_PAGE_SIZE,
+      maxLimit: DDS_PEOPLE_PAGE_SIZE,
     });
 
     // Prioridade: obra explicitamente selecionada no formulário (opts.siteId),
@@ -434,7 +436,8 @@ export class DdsService {
       )
       .skip(skip)
       .take(limit)
-      .orderBy('user.nome', 'ASC');
+      .orderBy('user.nome', 'ASC')
+      .addOrderBy('user.id', 'ASC');
 
     if (siteIds.length > 0) {
       qb.andWhere(

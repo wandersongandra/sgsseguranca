@@ -3,7 +3,7 @@
 import React, { useMemo } from 'react';
 import { useFormContext } from 'react-hook-form';
 import { CheckCircle2, PenLine } from 'lucide-react';
-import type { User } from '@/services/usersService';
+import type { PersonOption } from '@/services/usersService';
 import { cn } from '@/lib/utils';
 import { StatusPill } from '@/components/ui/status-pill';
 
@@ -13,7 +13,7 @@ export type PtTeamRoleField =
   | 'vigias';
 
 type ResponsibleExecutorsSectionProps = {
-  filteredUsers: User[];
+  filteredUsers: PersonOption[];
   selectedCompanyId: string;
   signatures: Record<string, { data: string; type: string }>;
   espacoConfinado?: boolean;
@@ -25,7 +25,7 @@ type RolePickerGroupProps = {
   title: string;
   description: string;
   roleField: PtTeamRoleField;
-  usersList: User[];
+  usersList: PersonOption[];
   selectedIds: string[];
   blockedIds?: Set<string>;
   blockedLabel?: string;
