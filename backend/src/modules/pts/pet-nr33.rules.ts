@@ -534,19 +534,23 @@ export function collectPetHealthAndTrainingBlockers(params: {
   if (uniqueIds.length === 0) return;
 
   let asoMissingCount = 0;
+  let asoWithoutExpiryCount = 0;
   let nr33MissingCount = 0;
   const ptEnd = params.pt.data_hora_fim
     ? new Date(params.pt.data_hora_fim)
     : params.now;
 
   for (const userId of uniqueIds) {
-    const status = params.statusMap.get(userId);
-    const asoValidApto =
-      status?.medicalExam?.status === 'VALIDO' &&
-      status.medicalExam.resultado === 'apto' &&
+    const exam = params.statusMap.get(userId)?.medicalExam;
+    const isApto = exam?.status === 'VALIDO' && exam.resultado === 'apto';
+    if (isApto && !exam.data_vencimento) {
+      // Sem a data não há como afirmar que o ASO cobre a PET até o término.
+      asoWithoutExpiryCount += 1;
+    } else if (
+      !isApto ||
       // Válido hoje não basta: a PET pode terminar depois do vencimento.
-      !isBrazilCivilDateExpired(status.medicalExam.data_vencimento, ptEnd);
-    if (!asoValidApto) {
+      isBrazilCivilDateExpired(exam.data_vencimento, ptEnd)
+    ) {
       asoMissingCount += 1;
     }
 
@@ -562,6 +566,15 @@ export function collectPetHealthAndTrainingBlockers(params: {
         asoMissingCount,
         'pessoa na PET sem ASO válido com resultado "apto" até o término da permissão',
         'pessoas na PET sem ASO válido com resultado "apto" até o término da permissão',
+      ),
+    );
+  }
+  if (asoWithoutExpiryCount > 0) {
+    params.reasons.push(
+      formatCountLabel(
+        asoWithoutExpiryCount,
+        'pessoa na PET com ASO sem data de vencimento (informe a data no cadastro do exame)',
+        'pessoas na PET com ASO sem data de vencimento (informe a data no cadastro dos exames)',
       ),
     );
   }

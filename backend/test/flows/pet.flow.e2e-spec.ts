@@ -335,19 +335,34 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
     }
 
     // 5. Regulariza ASO/NR-33 do executante e assinatura do vigia
-    await kit.actors.tst.post('/medical-exams', {
-      expect: 201,
-      kind: 'issue',
-      document: 'ASO Executante PET',
-      body: {
-        tipo_exame: 'periodico',
-        resultado: 'apto',
-        data_realizacao: isoDay(-1),
-        data_vencimento: isoDay(364),
-        user_id: executor.id,
-        medico_responsavel: 'Dra. Sintética NR7',
-        crm_medico: '000001-MG',
+    const executorExam = await kit.actors.tst.post<{ id: string }>(
+      '/medical-exams',
+      {
+        expect: 201,
+        kind: 'issue',
+        document: 'ASO Executante PET',
+        body: {
+          tipo_exame: 'periodico',
+          resultado: 'apto',
+          data_realizacao: isoDay(-1),
+          user_id: executor.id,
+          medico_responsavel: 'Dra. Sintética NR7',
+          crm_medico: '000001-MG',
+        },
       },
+    );
+
+    // ASO "apto" sem data de vencimento não libera a entrada
+    const blockedWithoutExpiry = await kit.actors.admin.post<{
+      error?: { details?: { reasons?: string[] } };
+    }>(`/pts/${petId}/approve`, { expect: 400, kind: 'deny', body: {} });
+    expect(blockedWithoutExpiry.body.error?.details?.reasons).toContain(
+      '1 pessoa na PET com ASO sem data de vencimento (informe a data no cadastro do exame)',
+    );
+    await kit.actors.tst.patch(`/medical-exams/${executorExam.body.id}`, {
+      expect: 200,
+      kind: 'transition',
+      body: { data_vencimento: isoDay(364) },
     });
     await kit.actors.tst.post('/trainings', {
       expect: 201,
