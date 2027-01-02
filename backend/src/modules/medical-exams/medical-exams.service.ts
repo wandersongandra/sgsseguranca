@@ -174,6 +174,27 @@ export class MedicalExamsService {
     );
   }
 
+  /**
+   * O auditor precisa ser da empresa. Quem já estava no registro não é conferido
+   * de novo: se a pessoa saiu, o exame continua editável.
+   */
+  private async assertAuditorInCompany(
+    dto: Pick<UpdateMedicalExamDto, 'auditado_por_id'>,
+    companyId: string,
+    current?: Pick<MedicalExam, 'auditado_por_id'>,
+  ): Promise<void> {
+    if (
+      dto.auditado_por_id &&
+      dto.auditado_por_id !== current?.auditado_por_id
+    ) {
+      await assertTenantOwnedUserReference(
+        this.medicalExamsRepository.manager.getRepository(User),
+        dto.auditado_por_id,
+        { companyId, hasCompanyWideAccess: true, siteIds: [] },
+      );
+    }
+  }
+
   private encryptExamSensitiveFields<
     T extends CreateMedicalExamDto | UpdateMedicalExamDto,
   >(payload: T, companyId: string): T {
@@ -246,6 +267,7 @@ export class MedicalExamsService {
       );
     }
     await this.assertUserInCurrentScope(dto.user_id, scope);
+    await this.assertAuditorInCompany(dto, tenantId);
     if (
       dto.data_realizacao &&
       dto.data_vencimento &&
@@ -499,6 +521,7 @@ export class MedicalExamsService {
         this.getSiteAccessScopeOrThrow(),
       );
     }
+    await this.assertAuditorInCompany(dto, exam.company_id, exam);
     const realizacao = dto.data_realizacao ?? exam.data_realizacao;
     const vencimento = dto.data_vencimento ?? exam.data_vencimento;
     if (
