@@ -276,25 +276,15 @@ export default function SstAgentPage() {
       if (!aiEnabled || authLoading || !canUseAi) return;
       try {
         setLoadingSites(true);
-        const sitesPage = activeCompanyId
-          ? await sitesService.findPaginated({
-              page: 1,
-              limit: 100,
-              companyId: activeCompanyId,
-            })
-          : { data: [], total: 0, page: 1, lastPage: 1 };
+        const loadedSites = activeCompanyId
+          ? await sitesService.findAll(activeCompanyId)
+          : [];
         if (!active) return;
-        setSites(sitesPage.data);
-
-        if (sitesPage.lastPage > 1) {
-          toast.warning(
-            'A lista de sites foi limitada aos primeiros 100 registros.',
-          );
-        }
+        setSites(loadedSites);
 
         const preferredSiteId =
           user?.site_id ||
-          sitesPage.data[0]?.id ||
+          loadedSites[0]?.id ||
           '';
 
         setAprSiteId((current) => current || preferredSiteId);

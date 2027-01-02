@@ -62,16 +62,13 @@ jest.mock("@/services/companiesService", () => ({
 
 jest.mock("@/services/sitesService", () => ({
   sitesService: {
-    findPaginated: jest.fn().mockResolvedValue({
-      data: [
+    findAll: jest.fn().mockResolvedValue([
         {
           id: "22222222-2222-4222-8222-222222222222",
           nome: "Obra Teste",
           company_id: "11111111-1111-4111-8111-111111111111",
         },
-      ],
-      lastPage: 1,
-    }),
+      ]),
   },
 }));
 

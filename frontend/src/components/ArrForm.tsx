@@ -460,17 +460,13 @@ export function ArrForm({ id }: ArrFormProps) {
         });
       }
 
-      const sitesResult = await sitesService.findPaginated({
-        page: 1,
-        limit: 100,
-        companyId: selectedCompanyId,
-      });
+      const loadedSites = await sitesService.findAll(selectedCompanyId);
 
       if (cancelled) {
         return;
       }
 
-      setSites(sitesResult.data);
+      setSites(loadedSites);
       setSitesLoadedCompanyId(selectedCompanyId);
     }
 

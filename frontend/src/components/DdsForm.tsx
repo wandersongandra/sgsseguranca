@@ -760,11 +760,7 @@ export function DdsForm({ id }: DdsFormProps) {
       }
 
       const siteResult = await sitesService
-        .findPaginated({
-          page: 1,
-          limit: 100,
-          companyId: selectedCompanyId,
-        })
+        .findAll(selectedCompanyId)
         .then((value) => ({ status: "fulfilled" as const, value }))
         .catch((reason) => ({ status: "rejected" as const, reason }));
 
@@ -775,13 +771,8 @@ export function DdsForm({ id }: DdsFormProps) {
       ].filter(Boolean);
 
       if (siteResult.status === "fulfilled") {
-        setSites(siteResult.value.data);
+        setSites(siteResult.value);
         setSitesLoadedCompanyId(selectedCompanyId);
-        if (siteResult.value.lastPage > 1) {
-          toast.warning(
-            "A lista de sites foi limitada aos primeiros 100 registros para manter performance.",
-          );
-        }
       }
 
       if (failedCatalogs.length > 0) {

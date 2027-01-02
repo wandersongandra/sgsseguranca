@@ -253,7 +253,7 @@ const findCompaniesPaginated = jest.fn();
 const findCompany = jest.fn();
 const findAprsPaginated = jest.fn();
 const findApr = jest.fn();
-const findSitesPaginated = jest.fn();
+const findAllSites = jest.fn();
 const findSite = jest.fn();
 const listPeople = jest.fn();
 const findUser = jest.fn();
@@ -331,7 +331,7 @@ jest.mock('@/services/aprsService', () => ({
 
 jest.mock('@/services/sitesService', () => ({
   sitesService: {
-    findPaginated: (...args: unknown[]) => findSitesPaginated(...args),
+    findAll: (...args: unknown[]) => findAllSites(...args),
     findOne: (...args: unknown[]) => findSite(...args),
   },
 }));
@@ -411,9 +411,7 @@ describe('PtForm', () => {
     });
     findAprsPaginated.mockResolvedValue({ data: [] });
     findApr.mockResolvedValue(null);
-    findSitesPaginated.mockResolvedValue({
-      data: [{ id: 'site-1', nome: 'Obra Norte', company_id: 'company-1' }],
-    });
+    findAllSites.mockResolvedValue([{ id: 'site-1', nome: 'Obra Norte', company_id: 'company-1' }]);
     findSite.mockResolvedValue({ id: 'site-1', nome: 'Obra Norte', company_id: 'company-1' });
     listPeople.mockResolvedValue([{ id: 'user-1', nome: 'Responsável', company_id: 'company-1' }]);
     findUser.mockResolvedValue({ id: 'user-1', nome: 'Responsável', company_id: 'company-1' });
@@ -465,7 +463,7 @@ describe('PtForm', () => {
 
     render(<PtForm />);
 
-    await waitFor(() => expect(findSitesPaginated).toHaveBeenCalled());
+    await waitFor(() => expect(findAllSites).toHaveBeenCalled());
     expect(findAprsPaginated).not.toHaveBeenCalled();
   });
 
@@ -680,7 +678,7 @@ describe('PtForm', () => {
       auditado_por_id: 'user-audit-a',
     });
     findAprsPaginated.mockRejectedValue(new TypeError('offline'));
-    findSitesPaginated.mockRejectedValue(new TypeError('offline'));
+    findAllSites.mockRejectedValue(new TypeError('offline'));
     listPeople.mockRejectedValue(new TypeError('offline'));
 
     render(<PtForm id="pt-a" />);
@@ -702,7 +700,7 @@ describe('PtForm', () => {
       return null;
     });
     const aprB = deferred<{ data: Array<{ id: string; company_id: string }> }>();
-    const siteB = deferred<{ data: Array<{ id: string; company_id: string }> }>();
+    const siteB = deferred<Array<{ id: string; company_id: string }>>();
     const usersB = deferred<Array<{ id: string; nome: string; company_id: string }>>();
 
     findAprsPaginated.mockImplementation(({ companyId }: { companyId: string }) =>
@@ -710,9 +708,9 @@ describe('PtForm', () => {
         ? Promise.resolve({ data: [{ id: 'apr-a', company_id: 'company-1' }] })
         : aprB.promise,
     );
-    findSitesPaginated.mockImplementation(({ companyId }: { companyId: string }) =>
+    findAllSites.mockImplementation((companyId: string) =>
       companyId === 'company-1'
-        ? Promise.resolve({ data: [{ id: 'site-a', company_id: 'company-1' }] })
+        ? Promise.resolve([{ id: 'site-a', company_id: 'company-1' }])
         : siteB.promise,
     );
     listPeople.mockImplementation((companyId: string) =>
@@ -736,7 +734,7 @@ describe('PtForm', () => {
 
     await act(async () => {
       aprB.resolve({ data: [{ id: 'apr-b', company_id: 'company-2' }] });
-      siteB.resolve({ data: [{ id: 'site-b', company_id: 'company-2' }] });
+      siteB.resolve([{ id: 'site-b', company_id: 'company-2' }]);
       usersB.resolve([{ id: 'user-b', nome: 'Usuário B', company_id: 'company-2' }]);
       await Promise.all([aprB.promise, siteB.promise, usersB.promise]);
     });
@@ -775,17 +773,17 @@ describe('PtForm', () => {
 
   it('does not toast stale lookup errors for APRs, sites, or users', async () => {
     const staleAprRequest = deferred<{ data: Array<{ id: string; company_id: string }> }>();
-    const staleSiteRequest = deferred<{ data: Array<{ id: string; company_id: string }> }>();
+    const staleSiteRequest = deferred<Array<{ id: string; company_id: string }>>();
     const staleUserRequest = deferred<Array<{ id: string; nome: string; company_id: string }>>();
     findAprsPaginated.mockImplementation(({ companyId }: { companyId: string }) =>
       companyId === 'company-1'
         ? staleAprRequest.promise
         : Promise.resolve({ data: [{ id: 'apr-b', company_id: 'company-2' }] }),
     );
-    findSitesPaginated.mockImplementation(({ companyId }: { companyId: string }) =>
+    findAllSites.mockImplementation((companyId: string) =>
       companyId === 'company-1'
         ? staleSiteRequest.promise
-        : Promise.resolve({ data: [{ id: 'site-b', company_id: 'company-2' }] }),
+        : Promise.resolve([{ id: 'site-b', company_id: 'company-2' }]),
     );
     listPeople.mockImplementation((companyId: string) =>
       companyId === 'company-1'
@@ -798,9 +796,7 @@ describe('PtForm', () => {
       expect(findAprsPaginated).toHaveBeenCalledWith(
         expect.objectContaining({ companyId: 'company-1' }),
       );
-      expect(findSitesPaginated).toHaveBeenCalledWith(
-        expect.objectContaining({ companyId: 'company-1' }),
-      );
+      expect(findAllSites).toHaveBeenCalledWith('company-1');
       expect(listPeople).toHaveBeenCalledWith('company-1', expect.anything());
     });
     fireEvent.click(screen.getByRole('button', { name: 'Trocar para empresa 2' }));
@@ -848,11 +844,11 @@ describe('PtForm', () => {
           : { data: [{ id: 'apr-b', company_id: 'company-2' }] },
       ),
     );
-    findSitesPaginated.mockImplementation(({ companyId }: { companyId: string }) =>
+    findAllSites.mockImplementation((companyId: string) =>
       Promise.resolve(
         companyId === 'company-1'
-          ? { data: [] }
-          : { data: [{ id: 'site-b', company_id: 'company-2' }] },
+          ? []
+          : [{ id: 'site-b', company_id: 'company-2' }],
       ),
     );
     listPeople.mockImplementation((companyId: string) =>
@@ -1259,9 +1255,7 @@ describe('PtForm', () => {
         deleted_at: '2026-01-01T00:00:00.000Z',
       },
     });
-    findSitesPaginated.mockResolvedValue({
-      data: [{ id: 'site-b', nome: 'Obra Ativa B', company_id: 'company-1' }],
-    });
+    findAllSites.mockResolvedValue([{ id: 'site-b', nome: 'Obra Ativa B', company_id: 'company-1' }]);
     findSite.mockRejectedValue(new Error('Not Found'));
 
     render(<PtForm id="pt-removed-site" />);
