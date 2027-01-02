@@ -787,10 +787,13 @@ describe('UsersService.findPaginated', () => {
   let rbacService: Partial<RbacService>;
   let qb: {
     leftJoinAndSelect: jest.Mock;
+    select: jest.Mock;
+    leftJoin: jest.Mock;
     addSelect: jest.Mock;
     skip: jest.Mock;
     take: jest.Mock;
     orderBy: jest.Mock;
+    addOrderBy: jest.Mock;
     where: jest.Mock;
     andWhere: jest.Mock;
     getManyAndCount: jest.Mock;
@@ -799,10 +802,13 @@ describe('UsersService.findPaginated', () => {
   beforeEach(() => {
     qb = {
       leftJoinAndSelect: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      leftJoin: jest.fn().mockReturnThis(),
       addSelect: jest.fn().mockReturnThis(),
       skip: jest.fn().mockReturnThis(),
       take: jest.fn().mockReturnThis(),
       orderBy: jest.fn().mockReturnThis(),
+      addOrderBy: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
       getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
@@ -1055,6 +1061,73 @@ describe('UsersService.findPaginated', () => {
         accessStatus: UserAccessStatus.NO_LOGIN,
       },
     );
+  });
+
+  it('desempata nomes iguais pelo id, para ninguém sumir entre páginas', async () => {
+    await service.findPaginated({ page: 2, limit: 20 });
+    await service.findOptions({ page: 2 });
+
+    expect(qb.addOrderBy).toHaveBeenCalledTimes(2);
+    expect(qb.addOrderBy).toHaveBeenCalledWith('user.id', 'ASC');
+  });
+
+  it('lista leve: página fixa de 1.000, mesmo escopo e sem dados pessoais', async () => {
+    qb.getManyAndCount.mockResolvedValue([
+      [
+        {
+          id: 'user-1',
+          nome: 'Ana',
+          cpf: '12345678900',
+          email: 'ana@example.com',
+          funcao: 'Soldadora',
+          company_id: 'company-1',
+          site_id: 'site-contexto',
+          site_links: [{ site_id: 'site-contexto' }, { site_id: 'site-2' }],
+          profile: { id: 'p-1', nome: 'Colaborador', permissoes: ['x'] },
+          status: true,
+        },
+      ],
+      2500,
+    ]);
+
+    const result = await service.findOptions({ page: 3 });
+
+    expect(qb.skip).toHaveBeenCalledWith(2000);
+    expect(qb.take).toHaveBeenCalledWith(1000);
+    expect(qb.andWhere).toHaveBeenCalledWith('user.company_id = :tenantId', {
+      tenantId: 'company-1',
+    });
+    expect(qb.andWhere).toHaveBeenCalledWith(
+      '(user.site_id IN (:...scopeSiteIds) OR siteLinks.site_id IN (:...scopeSiteIds) OR user.id = :currentUserId)',
+      { scopeSiteIds: ['site-contexto'], currentUserId: 'user-contexto' },
+    );
+    expect(result.lastPage).toBe(3);
+    expect(result.data).toEqual([
+      {
+        id: 'user-1',
+        nome: 'Ana',
+        funcao: 'Soldadora',
+        company_id: 'company-1',
+        site_id: 'site-contexto',
+        site_ids: ['site-contexto', 'site-2'],
+        profile: { id: 'p-1', nome: 'Colaborador' },
+        status: true,
+      },
+    ]);
+  });
+
+  it('lista leve recusa obra fora do escopo de quem pede', async () => {
+    await expect(
+      service.findOptions({ siteId: 'site-cliente' }),
+    ).rejects.toThrow('Obra fora do escopo do usuário atual.');
+  });
+
+  it('listas de apoio usam a leve, e a comum quando há busca', async () => {
+    await service.findLookupPeople({ page: 2 });
+    expect(qb.take).toHaveBeenLastCalledWith(1000);
+
+    await service.findLookupPeople({ search: 'Ana' });
+    expect(qb.take).toHaveBeenLastCalledWith(100);
   });
 
   it('rejeita search malformado em vez de cair em 500', async () => {

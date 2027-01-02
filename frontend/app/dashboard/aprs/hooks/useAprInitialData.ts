@@ -21,7 +21,7 @@ import type { Tool } from "@/services/toolsService";
 import type { Machine } from "@/services/machinesService";
 import type { Site } from "@/services/sitesService";
 import { companiesService, type Company } from "@/services/companiesService";
-import type { User } from "@/services/usersService";
+import type { User, PersonOption } from "@/services/usersService";
 import {
   signaturesService,
   type Signature,
@@ -84,7 +84,7 @@ interface UseAprInitialDataOptions {
   setTools: Dispatch<SetStateAction<Tool[]>>;
   setMachines: Dispatch<SetStateAction<Machine[]>>;
   setSites: Dispatch<SetStateAction<Site[]>>;
-  setUsers: Dispatch<SetStateAction<User[]>>;
+  setUsers: Dispatch<SetStateAction<PersonOption[]>>;
   setCompanies: Dispatch<SetStateAction<Company[]>>;
   setSignatures: Dispatch<SetStateAction<SignatureMap>>;
   setPersistedSignatures: Dispatch<SetStateAction<PersistedSignatureMap>>;

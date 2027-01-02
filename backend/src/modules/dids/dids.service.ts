@@ -70,6 +70,8 @@ type DidPeopleListItem = {
   status: boolean;
 };
 
+const DID_PEOPLE_PAGE_SIZE = 1000;
+
 @Injectable()
 export class DidsService {
   private readonly logger = new Logger(DidsService.name);
@@ -188,8 +190,9 @@ export class DidsService {
     });
     const tenantId = scope.companyId;
     const { page, limit, skip } = normalizeOffsetPagination(opts, {
-      defaultLimit: 20,
-      maxLimit: 100,
+      // Sem `limit`, a empresa inteira em poucas páginas (campos mínimos).
+      defaultLimit: DID_PEOPLE_PAGE_SIZE,
+      maxLimit: DID_PEOPLE_PAGE_SIZE,
     });
 
     const requestedSiteId = opts?.siteId?.trim();
@@ -228,7 +231,8 @@ export class DidsService {
       )
       .skip(skip)
       .take(limit)
-      .orderBy('user.nome', 'ASC');
+      .orderBy('user.nome', 'ASC')
+      .addOrderBy('user.id', 'ASC');
 
     if (siteIds.length > 0) {
       qb.andWhere(

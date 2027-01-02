@@ -205,7 +205,7 @@ export const didsService = {
     const response = await api.get<PaginatedResponse<DidPerson>>('/dids/people', {
       params: {
         page: opts?.page ?? 1,
-        limit: opts?.limit ?? 20,
+        ...(opts?.limit ? { limit: opts.limit } : {}),
         ...(opts?.siteId ? { site_id: opts.siteId } : {}),
       },
       headers: opts?.companyId ? { 'x-company-id': opts.companyId } : undefined,
@@ -218,17 +218,17 @@ export const didsService = {
     siteId?: string;
   }): Promise<DidPerson[]> => {
     return fetchAllPages({
-      fetchPage: (page, limit) =>
+      fetchPage: (page) =>
         didsService.listPeople({
           page,
-          limit,
           companyId: opts?.companyId,
           siteId: opts?.siteId,
         }),
-      limit: 100,
+      // O servidor devolve 1.000 por página quando `limit` não vai no pedido.
+      limit: 1000,
       maxPages: 50,
       batchSize: 3,
-      cacheKey: `GET:/dids/people?page=*&limit=100&company_id=${opts?.companyId || 'all'}&site_id=${opts?.siteId || 'all'}`,
+      cacheKey: `GET:/dids/people?page=*&company_id=${opts?.companyId || 'all'}&site_id=${opts?.siteId || 'all'}`,
     });
   },
 

@@ -56,7 +56,7 @@ jest.mock('@/lib/sessionStore', () => ({
 
 const findAuditOneMock = jest.fn();
 const findAllSitesMock = jest.fn();
-const findAllUsersMock = jest.fn();
+const listPeopleMock = jest.fn();
 
 jest.mock('@/services/auditsService', () => ({
   auditsService: {
@@ -74,7 +74,7 @@ jest.mock('@/services/sitesService', () => ({
 
 jest.mock('@/services/usersService', () => ({
   usersService: {
-    findAll: (...args: unknown[]) => findAllUsersMock(...args),
+    listOptions: (...args: unknown[]) => listPeopleMock(...args),
   },
 }));
 
@@ -114,7 +114,7 @@ function makeAuditPayload(siteId: string, siteNome: string) {
 describe('AuditForm — obra removida e carregamento tardio', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    findAllUsersMock.mockResolvedValue([
+    listPeopleMock.mockResolvedValue([
       { id: 'user-1', nome: 'Auditor 1', company_id: 'company-1' },
     ]);
   });

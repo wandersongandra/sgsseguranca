@@ -11,7 +11,7 @@ jest.mock("@/services/sitesService", () => ({
   sitesService: { findAll: jest.fn() },
 }));
 jest.mock("@/services/usersService", () => ({
-  usersService: { findAll: jest.fn() },
+  usersService: { listOptions: jest.fn() },
 }));
 
 type Deferred<T> = {
@@ -74,7 +74,7 @@ describe("useRdoTenantReferenceData integrado", () => {
     jest.spyOn(sitesService, "findAll").mockImplementation((companyId) =>
       companyId === "A" ? Promise.resolve([site("A")]) : sitesB.promise,
     );
-    jest.spyOn(usersService, "findAll").mockImplementation((companyId) =>
+    jest.spyOn(usersService, "listOptions").mockImplementation((companyId) =>
       companyId === "A" ? Promise.resolve([user("A")]) : usersB.promise,
     );
     await selectTenant("A");
@@ -122,7 +122,7 @@ describe("useRdoTenantReferenceData integrado", () => {
     jest.spyOn(sitesService, "findAll").mockImplementation((companyId) =>
       companyId === "A" ? sitesA.promise : sitesB.promise,
     );
-    jest.spyOn(usersService, "findAll").mockImplementation((companyId) =>
+    jest.spyOn(usersService, "listOptions").mockImplementation((companyId) =>
       companyId === "A" ? usersA.promise : usersB.promise,
     );
     await selectTenant("A");
@@ -171,7 +171,7 @@ describe("useRdoTenantReferenceData integrado", () => {
     jest.spyOn(sitesService, "findAll").mockImplementation((companyId) =>
       companyId === "A" ? sitesA.promise : sitesB.promise,
     );
-    jest.spyOn(usersService, "findAll").mockImplementation((companyId) =>
+    jest.spyOn(usersService, "listOptions").mockImplementation((companyId) =>
       companyId === "A" ? usersA.promise : Promise.resolve([user("B")]),
     );
     const toastError = jest.spyOn(toast, "error").mockImplementation(() => "" as never);
@@ -206,7 +206,7 @@ describe("useRdoTenantReferenceData integrado", () => {
     const usersB = deferred<User[]>();
     jest.spyOn(sitesService, "findAll").mockResolvedValue([]);
     const findUsers = jest
-      .spyOn(usersService, "findAll")
+      .spyOn(usersService, "listOptions")
       .mockImplementation((companyId) =>
         companyId === "A" ? usersA.promise : usersB.promise,
       );

@@ -23,7 +23,7 @@ import type { Tool } from "@/services/toolsService";
 import type { Machine } from "@/services/machinesService";
 import type { Site } from "@/services/sitesService";
 import type { Company } from "@/services/companiesService";
-import type { User } from "@/services/usersService";
+import type { User, PersonOption } from "@/services/usersService";
 import { useForm, useFieldArray, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -417,13 +417,13 @@ export function AprForm({ id }: AprFormProps) {
   const [epis, setEpis] = useState<Epi[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
-  const [users, setUsers] = useState<User[]>([]);
+  const [users, setUsers] = useState<PersonOption[]>([]);
   const [, setTools] = useState<Tool[]>([]);
   const [, setMachines] = useState<Machine[]>([]);
 
   // Signature States
   const [isSignatureModalOpen, setIsSignatureModalOpen] = useState(false);
-  const [currentSigningUser, setCurrentSigningUser] = useState<User | null>(
+  const [currentSigningUser, setCurrentSigningUser] = useState<PersonOption | null>(
     null,
   );
   const [signatures, setSignatures] = useState<

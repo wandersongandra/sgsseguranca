@@ -182,6 +182,9 @@ jest.mock('./BasicInfoSection', () => ({
         >
           Selecionar obra 2
         </button>
+        <button type="button" onClick={() => setValue('executantes', ['user-2'])}>
+          Escolher executante
+        </button>
       </div>
     );
   },
@@ -252,7 +255,7 @@ const findAprsPaginated = jest.fn();
 const findApr = jest.fn();
 const findSitesPaginated = jest.fn();
 const findSite = jest.fn();
-const findUsersPaginated = jest.fn();
+const listPeople = jest.fn();
 const findUser = jest.fn();
 const findSignatures = jest.fn();
 const createSignature = jest.fn();
@@ -335,7 +338,7 @@ jest.mock('@/services/sitesService', () => ({
 
 jest.mock('@/services/usersService', () => ({
   usersService: {
-    findPaginated: (...args: unknown[]) => findUsersPaginated(...args),
+    listOptions: (...args: unknown[]) => listPeople(...args),
     findOne: (...args: unknown[]) => findUser(...args),
   },
 }));
@@ -412,9 +415,7 @@ describe('PtForm', () => {
       data: [{ id: 'site-1', nome: 'Obra Norte', company_id: 'company-1' }],
     });
     findSite.mockResolvedValue({ id: 'site-1', nome: 'Obra Norte', company_id: 'company-1' });
-    findUsersPaginated.mockResolvedValue({
-      data: [{ id: 'user-1', nome: 'Responsável', company_id: 'company-1' }],
-    });
+    listPeople.mockResolvedValue([{ id: 'user-1', nome: 'Responsável', company_id: 'company-1' }]);
     findUser.mockResolvedValue({ id: 'user-1', nome: 'Responsável', company_id: 'company-1' });
     findSignatures.mockResolvedValue([]);
     createSignature.mockResolvedValue(undefined);
@@ -614,7 +615,7 @@ describe('PtForm', () => {
     expect(screen.getAllByText('Fechamento da liberação').length).toBeGreaterThan(0);
     expect(screen.queryByText('Sugestões da SOPHIE')).not.toBeInTheDocument();
     expect(screen.getByText('Situação')).toBeInTheDocument();
-    expect(screen.getByText('Readiness Blocked')).toBeInTheDocument();
+    expect(await screen.findByText('Readiness Blocked')).toBeInTheDocument();
   });
 
   it('does not count unanswered optional excavation items as pending blockers', async () => {
@@ -680,7 +681,7 @@ describe('PtForm', () => {
     });
     findAprsPaginated.mockRejectedValue(new TypeError('offline'));
     findSitesPaginated.mockRejectedValue(new TypeError('offline'));
-    findUsersPaginated.mockRejectedValue(new TypeError('offline'));
+    listPeople.mockRejectedValue(new TypeError('offline'));
 
     render(<PtForm id="pt-a" />);
 
@@ -702,7 +703,7 @@ describe('PtForm', () => {
     });
     const aprB = deferred<{ data: Array<{ id: string; company_id: string }> }>();
     const siteB = deferred<{ data: Array<{ id: string; company_id: string }> }>();
-    const usersB = deferred<{ data: Array<{ id: string; nome: string; company_id: string }> }>();
+    const usersB = deferred<Array<{ id: string; nome: string; company_id: string }>>();
 
     findAprsPaginated.mockImplementation(({ companyId }: { companyId: string }) =>
       companyId === 'company-1'
@@ -714,9 +715,9 @@ describe('PtForm', () => {
         ? Promise.resolve({ data: [{ id: 'site-a', company_id: 'company-1' }] })
         : siteB.promise,
     );
-    findUsersPaginated.mockImplementation(({ companyId }: { companyId: string }) =>
+    listPeople.mockImplementation((companyId: string) =>
       companyId === 'company-1'
-        ? Promise.resolve({ data: [{ id: 'user-a', nome: 'Usuário A', company_id: 'company-1' }] })
+        ? Promise.resolve([{ id: 'user-a', nome: 'Usuário A', company_id: 'company-1' }])
         : usersB.promise,
     );
 
@@ -736,7 +737,7 @@ describe('PtForm', () => {
     await act(async () => {
       aprB.resolve({ data: [{ id: 'apr-b', company_id: 'company-2' }] });
       siteB.resolve({ data: [{ id: 'site-b', company_id: 'company-2' }] });
-      usersB.resolve({ data: [{ id: 'user-b', nome: 'Usuário B', company_id: 'company-2' }] });
+      usersB.resolve([{ id: 'user-b', nome: 'Usuário B', company_id: 'company-2' }]);
       await Promise.all([aprB.promise, siteB.promise, usersB.promise]);
     });
 
@@ -745,10 +746,37 @@ describe('PtForm', () => {
     expect(screen.getByText('Usuários disponíveis: user-b')).toBeInTheDocument();
   });
 
+  it('escolher executantes não recarrega a lista; quem falta é buscado uma vez', async () => {
+    searchParamsGet.mockImplementation((key: string) =>
+      key === 'company_id' ? 'company-1' : null,
+    );
+    findUser.mockResolvedValue({
+      id: 'user-2',
+      nome: 'De outra obra',
+      company_id: 'company-1',
+    });
+
+    render(<PtForm />);
+    expect(
+      await screen.findByText('Usuários disponíveis: user-1'),
+    ).toBeInTheDocument();
+    const loads = listPeople.mock.calls.length;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Escolher executante' }));
+
+    expect(
+      await screen.findByText('Usuários disponíveis: user-1,user-2'),
+    ).toBeInTheDocument();
+    expect(
+      findUser.mock.calls.filter(([userId]) => userId === 'user-2'),
+    ).toHaveLength(1);
+    expect(listPeople).toHaveBeenCalledTimes(loads);
+  });
+
   it('does not toast stale lookup errors for APRs, sites, or users', async () => {
     const staleAprRequest = deferred<{ data: Array<{ id: string; company_id: string }> }>();
     const staleSiteRequest = deferred<{ data: Array<{ id: string; company_id: string }> }>();
-    const staleUserRequest = deferred<{ data: Array<{ id: string; nome: string; company_id: string }> }>();
+    const staleUserRequest = deferred<Array<{ id: string; nome: string; company_id: string }>>();
     findAprsPaginated.mockImplementation(({ companyId }: { companyId: string }) =>
       companyId === 'company-1'
         ? staleAprRequest.promise
@@ -759,10 +787,10 @@ describe('PtForm', () => {
         ? staleSiteRequest.promise
         : Promise.resolve({ data: [{ id: 'site-b', company_id: 'company-2' }] }),
     );
-    findUsersPaginated.mockImplementation(({ companyId }: { companyId: string }) =>
+    listPeople.mockImplementation((companyId: string) =>
       companyId === 'company-1'
         ? staleUserRequest.promise
-        : Promise.resolve({ data: [{ id: 'user-b', nome: 'Usuário B', company_id: 'company-2' }] }),
+        : Promise.resolve([{ id: 'user-b', nome: 'Usuário B', company_id: 'company-2' }]),
     );
 
     render(<PtForm />);
@@ -773,9 +801,7 @@ describe('PtForm', () => {
       expect(findSitesPaginated).toHaveBeenCalledWith(
         expect.objectContaining({ companyId: 'company-1' }),
       );
-      expect(findUsersPaginated).toHaveBeenCalledWith(
-        expect.objectContaining({ companyId: 'company-1' }),
-      );
+      expect(listPeople).toHaveBeenCalledWith('company-1', expect.anything());
     });
     fireEvent.click(screen.getByRole('button', { name: 'Trocar para empresa 2' }));
     fireEvent.click(screen.getByRole('button', { name: 'Selecionar obra 2' }));
@@ -829,11 +855,11 @@ describe('PtForm', () => {
           : { data: [{ id: 'site-b', company_id: 'company-2' }] },
       ),
     );
-    findUsersPaginated.mockImplementation(({ companyId }: { companyId: string }) =>
+    listPeople.mockImplementation((companyId: string) =>
       Promise.resolve(
         companyId === 'company-1'
-          ? { data: [] }
-          : { data: [{ id: 'user-b', nome: 'Usuário B', company_id: 'company-2' }] },
+          ? []
+          : [{ id: 'user-b', nome: 'Usuário B', company_id: 'company-2' }],
       ),
     );
     findApr.mockImplementation((aprId: string) =>

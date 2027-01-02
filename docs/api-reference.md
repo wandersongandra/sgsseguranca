@@ -47,6 +47,7 @@
 |--------|------|-----------|--------|
 | GET | `/users` | Listar usuários | Autenticado |
 | POST | `/users` | Criar usuário | Admin |
+| GET | `/users/options` | Pessoas para escolha em formulários (sem CPF nem e-mail, 1.000 por página) | `can_view_users` |
 | GET | `/users/:id` | Detalhes do usuário | Autenticado |
 | PATCH | `/users/:id` | Atualizar usuário | Admin |
 | DELETE | `/users/:id` | Remover usuário | Admin |

@@ -11,7 +11,7 @@ import {
 } from "@/services/checklistsService";
 import type { Checklist } from "@/services/checklistsService";
 import { sitesService } from "@/services/sitesService";
-import { usersService } from "@/services/usersService";
+import { usersService, type PersonOption } from "@/services/usersService";
 import { signaturesService } from "@/services/signaturesService";
 import type { Company } from "@/services/companiesService";
 import { companiesService } from "@/services/companiesService";
@@ -171,7 +171,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
   const [companies, setCompanies] = useState<Company[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
   const [sitesLoadedCompanyId, setSitesLoadedCompanyId] = useState<string | null>(null);
-  const [users, setUsers] = useState<User[]>([]);
+  const [users, setUsers] = useState<PersonOption[]>([]);
   const [checklistMode, setChecklistMode] = useState<ChecklistAssetMode>("tool");
   const [structureMode, setStructureMode] =
     useState<ChecklistStructureMode>("operational");
@@ -315,7 +315,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
 
   // Estados para assinaturas
   const [isSignatureModalOpen, setIsSignatureModalOpen] = useState(false);
-  const [currentSigningUser, setCurrentSigningUser] = useState<User | null>(
+  const [currentSigningUser, setCurrentSigningUser] = useState<PersonOption | null>(
     null,
   );
   const [signatures, setSignatures] = useState<
@@ -1272,14 +1272,10 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
       }
 
       try {
-        const usersPage = await usersService.findPaginated({
-          page: 1,
-          limit: 100,
-          companyId: selectedCompanyId,
-          siteId: selectedSiteId || undefined,
-        });
-
-        let nextUsers = usersPage.data;
+        let nextUsers = await usersService.listOptions(
+          selectedCompanyId,
+          selectedSiteId || undefined,
+        );
         if (
           selectedInspectorId &&
           !nextUsers.some((entry) => entry.id === selectedInspectorId)
