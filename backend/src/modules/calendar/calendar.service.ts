@@ -1,6 +1,6 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, Between } from 'typeorm';
+import { Between, In, Repository } from 'typeorm';
 import { Training } from '../trainings/entities/training.entity';
 import { MedicalExam } from '../medical-exams/entities/medical-exam.entity';
 import { Dds } from '../dds/entities/dds.entity';
@@ -8,6 +8,7 @@ import { Rdo } from '../rdos/entities/rdo.entity';
 import { Cat } from '../cats/entities/cat.entity';
 import { ServiceOrder } from '../service-orders/entities/service-order.entity';
 import { TenantService } from '../../shared/tenant/tenant.service';
+import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
 
 export interface CalendarEvent {
   id: string;
@@ -65,6 +66,27 @@ export class CalendarService {
     const end = new Date(year, month, 0, 23, 59, 59);
 
     const where = (extra: object) => ({ company_id: companyId, ...extra });
+    // Treinamento e exame não têm obra: seguem a obra da pessoa. Os outros
+    // documentos a RLS já limita à obra de quem consulta.
+    const scope = resolveSiteAccessScopeFromTenantService(
+      this.tenantService,
+      'calendário',
+      { allowMissingSiteScope: true },
+    );
+    const visiblePeople = scope.hasCompanyWideAccess
+      ? [{}]
+      : [
+          { user: { site_id: In(scope.siteIds) } },
+          {
+            user: {
+              site_links: { company_id: companyId, site_id: In(scope.siteIds) },
+            },
+          },
+        ];
+    const ofVisiblePeople = (...periods: object[]) =>
+      visiblePeople.flatMap((person) =>
+        periods.map((period) => where({ ...period, ...person })),
+      );
     const permissionSet = new Set(permissions);
     const canViewTrainings = permissionSet.has(
       CALENDAR_MODULE_PERMISSION_MAP.training,
@@ -83,23 +105,23 @@ export class CalendarService {
       await Promise.all([
         canViewTrainings
           ? this.trainingsRepo.find({
-              where: [
-                where({ data_conclusao: Between(start, end) }),
-                where({ data_vencimento: Between(start, end) }),
-              ],
+              where: ofVisiblePeople(
+                { data_conclusao: Between(start, end) },
+                { data_vencimento: Between(start, end) },
+              ),
               select: ['id', 'nome', 'data_conclusao', 'data_vencimento'],
             })
           : Promise.resolve([]),
         canViewMedicalExams
           ? this.medicalExamsRepo.find({
-              where: [
-                where({ data_realizacao: Between(start, end) }),
-                where({ data_vencimento: Between(start, end) }),
-              ],
+              where: ofVisiblePeople(
+                { data_realizacao: Between(start, end) },
+                { data_vencimento: Between(start, end) },
+              ),
+              // Sem o resultado: é dado de saúde e não serve ao calendário.
               select: [
                 'id',
                 'tipo_exame',
-                'resultado',
                 'data_realizacao',
                 'data_vencimento',
               ],
@@ -177,7 +199,6 @@ export class CalendarService {
         type: 'medical_exam',
         title: `Exame: ${e.tipo_exame}`,
         date: toDateStr(e.data_realizacao),
-        status: e.resultado,
         subtype: 'realizacao',
       });
     }
@@ -196,7 +217,6 @@ export class CalendarService {
           type: 'medical_exam',
           title: `Venc Exame: ${e.tipo_exame}`,
           date: toDateStr(dueDate),
-          status: e.resultado,
           subtype: 'vencimento',
         });
       }
