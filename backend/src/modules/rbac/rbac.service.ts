@@ -87,6 +87,8 @@ const TECNICO_FALLBACK_PERMISSIONS = [
   // TST precisa cadastrar e visualizar funcionários das obras que gerencia.
   'can_view_users',
   'can_manage_users',
+  // O cadastro de funcionário escolhe o perfil "Operador / Colaborador".
+  'can_view_profiles',
 ] as const;
 
 const TST_FALLBACK_PERMISSIONS = [

@@ -35,12 +35,13 @@ test('no celular, todo formulário cabe na tela e os botões são alcançáveis'
 }) => {
   const problems: string[] = [];
   for (const form of FORMS) {
-    await navigateToAuthenticatedRoute(page, `/dashboard/${form}/new`);
+    await page.goto(`/dashboard/${form}/new`);
     const main = page.locator('main');
     await expect(main.getByRole('button', { name: ACTION }).first()).toBeVisible();
 
-    const found = await main.evaluate((element, pattern) => {
-      const action = new RegExp(pattern, 'i');
+    const found = await main.evaluate((element) => {
+      // Roda dentro da página, que não enxerga as constantes daqui.
+      const action = /^(salvar|criar|registrar|próximo)/i;
       const list: string[] = [];
       if (element.scrollWidth > element.clientWidth + 1) list.push('rola de lado');
       for (const button of element.querySelectorAll('button')) {
@@ -56,7 +57,7 @@ test('no celular, todo formulário cabe na tela e os botões são alcançáveis'
       const top = box && document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
       if (field && top && !field.contains(top)) list.push('botões por cima do campo');
       return list;
-    }, ACTION.source);
+    });
     problems.push(...found.map((problem) => `${form}: ${problem}`));
   }
   expect(problems).toEqual([]);
