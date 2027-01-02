@@ -11,6 +11,7 @@ import { Transform } from 'class-transformer';
 import { Trim } from 'class-sanitizer';
 import { IsCNPJ } from '../../../shared/validators/cnpj.validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsOmittable } from '../../../shared/dto/is-omittable.decorator';
 
 export class CreateCompanyDto {
   @ApiProperty({
@@ -83,6 +84,6 @@ export class CreateCompanyDto {
     default: true,
   })
   @IsBoolean()
-  @IsOptional()
+  @IsOmittable()
   status?: boolean;
 }

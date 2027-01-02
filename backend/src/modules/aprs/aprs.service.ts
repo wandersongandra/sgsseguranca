@@ -128,6 +128,7 @@ type AprLogAction = (typeof APR_LOG_ACTIONS)[keyof typeof APR_LOG_ACTIONS];
 import { GovernedPdfAccessAvailability } from '../../shared/dto/governed-pdf-access-response.dto';
 import { Pt } from '../pts/entities/pt.entity';
 import { formatBrazilDate } from '../../shared/utils/document-calendar.util';
+import { editedValue } from '../../shared/utils/edited-value.util';
 type AprPdfAccessAvailability = GovernedPdfAccessAvailability;
 
 type AprRiskItemSnapshot = {
@@ -2036,14 +2037,14 @@ export class AprsService {
     });
 
     const initialRisk = this.riskCalculationService.calculateScore(
-      next.probability ?? apr.probability,
-      next.severity ?? apr.severity,
-      next.exposure ?? apr.exposure,
+      editedValue(next.probability, apr.probability),
+      editedValue(next.severity, apr.severity),
+      editedValue(next.exposure, apr.exposure),
     );
     const residualRisk =
       next.residual_risk ||
       this.riskCalculationService.classifyByScore(initialRisk) ||
-      apr.residual_risk ||
+      (next.residual_risk === undefined && apr.residual_risk) ||
       null;
 
     try {

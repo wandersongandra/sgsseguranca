@@ -1,4 +1,4 @@
-﻿import { Transform, Type } from 'class-transformer';
+﻿import { Type } from 'class-transformer';
 import {
   IsString,
   IsNotEmpty,
@@ -17,24 +17,7 @@ import {
   ArrayMaxSize,
 } from 'class-validator';
 import { AprRiskItemInputDto } from './apr-risk-item-input.dto';
-
-type TransformArg = {
-  value: unknown;
-};
-
-const emptyStringToUndefined = ({ value }: TransformArg) =>
-  value === '' ? undefined : value;
-
-const toOptionalNumber = ({ value }: TransformArg): number | undefined => {
-  if (value === '' || value === null || value === undefined) {
-    return undefined;
-  }
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : undefined;
-  }
-  const converted = Number(value);
-  return Number.isFinite(converted) ? converted : undefined;
-};
+import { IsOmittable } from '../../../shared/dto/is-omittable.decorator';
 
 export class CreateAprDto {
   @IsString()
@@ -109,11 +92,11 @@ export class CreateAprDto {
   data_fim: string;
 
   @IsBoolean()
-  @IsOptional()
+  @IsOmittable()
   is_modelo?: boolean;
 
   @IsBoolean()
-  @IsOptional()
+  @IsOmittable()
   is_modelo_padrao?: boolean;
 
   /**
@@ -141,27 +124,23 @@ export class CreateAprDto {
    * Prefira usar risk_items para novas APRs.
    */
   @IsInt()
-  @Transform(toOptionalNumber)
   @Min(1)
   @Max(5)
   @IsOptional()
   probability?: number;
 
   @IsInt()
-  @Transform(toOptionalNumber)
   @Min(1)
   @Max(5)
   @IsOptional()
   severity?: number;
 
   @IsInt()
-  @Transform(toOptionalNumber)
   @Min(1)
   @Max(5)
   @IsOptional()
   exposure?: number;
 
-  @Transform(emptyStringToUndefined)
   @IsEnum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'])
   @IsOptional()
   residual_risk?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';

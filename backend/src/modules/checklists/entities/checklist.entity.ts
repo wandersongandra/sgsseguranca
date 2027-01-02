@@ -99,7 +99,7 @@ export class Checklist extends BaseAuditEntity {
   auditado_por_id: string;
 
   @Column({ type: 'timestamp', nullable: true })
-  data_auditoria: Date;
+  data_auditoria: Date | null;
 
   @Column({ nullable: true })
   resultado_auditoria: string; // Conforme, Não Conforme, Observação

@@ -148,6 +148,7 @@ import {
   formatBrazilDateTime,
 } from '../../shared/utils/document-calendar.util';
 import { RecordBusyException } from '../../shared/exceptions/conflict.exceptions';
+import { editedValue } from '../../shared/utils/edited-value.util';
 
 type PreApprovalChecklist = Record<string, unknown>;
 type PtPdfAccessAvailability = GovernedPdfAccessAvailability;
@@ -1664,14 +1665,14 @@ export class PtsService {
     vigias?: string[],
   ): void {
     const initialRisk = this.riskCalculationService.calculateScore(
-      updateFields.probability ?? pt.probability,
-      updateFields.severity ?? pt.severity,
-      updateFields.exposure ?? pt.exposure,
+      editedValue(updateFields.probability, pt.probability),
+      editedValue(updateFields.severity, pt.severity),
+      editedValue(updateFields.exposure, pt.exposure),
     );
     const residualRisk =
       updateFields.residual_risk ||
       this.riskCalculationService.classifyByScore(initialRisk) ||
-      pt.residual_risk ||
+      (updateFields.residual_risk === undefined && pt.residual_risk) ||
       null;
 
     Object.assign(pt, {

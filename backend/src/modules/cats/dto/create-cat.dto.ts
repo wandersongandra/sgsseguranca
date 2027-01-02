@@ -7,9 +7,10 @@ import {
   IsString,
   IsUUID,
 } from 'class-validator';
+import { IsOmittable } from '../../../shared/dto/is-omittable.decorator';
 
 export class CreateCatDto {
-  @IsOptional()
+  @IsOmittable()
   @IsString()
   numero?: string;
 
@@ -18,11 +19,11 @@ export class CreateCatDto {
   data_ocorrencia: string;
 
   @IsEnum(['tipico', 'trajeto', 'doenca_ocupacional', 'outros'])
-  @IsOptional()
+  @IsOmittable()
   tipo?: 'tipico' | 'trajeto' | 'doenca_ocupacional' | 'outros';
 
   @IsEnum(['leve', 'moderada', 'grave', 'fatal'])
-  @IsOptional()
+  @IsOmittable()
   gravidade?: 'leve' | 'moderada' | 'grave' | 'fatal';
 
   @IsString()

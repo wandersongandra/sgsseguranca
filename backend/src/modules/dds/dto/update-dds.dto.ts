@@ -1,8 +1,9 @@
-import { OmitType, PartialType } from '@nestjs/mapped-types';
+import { OmitType } from '@nestjs/mapped-types';
 import { IsBoolean, IsOptional } from 'class-validator';
 import { CreateDdsDto } from './create-dds.dto';
+import { EditOf } from '../../../shared/dto/edit-of';
 
-export class UpdateDdsDto extends PartialType(
+export class UpdateDdsDto extends EditOf(
   OmitType(CreateDdsDto, ['company_id'] as const),
 ) {
   /**

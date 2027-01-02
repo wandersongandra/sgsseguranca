@@ -8,6 +8,7 @@ import {
   IsUUID,
   Min,
 } from 'class-validator';
+import { IsOmittable } from '../../../shared/dto/is-omittable.decorator';
 
 export class CreateCorrectiveActionDto {
   @IsString()
@@ -18,7 +19,7 @@ export class CreateCorrectiveActionDto {
   @IsNotEmpty()
   description: string;
 
-  @IsOptional()
+  @IsOmittable()
   @IsIn(['manual', 'nonconformity', 'audit'])
   source_type?: 'manual' | 'nonconformity' | 'audit';
 
@@ -38,15 +39,15 @@ export class CreateCorrectiveActionDto {
   @IsString()
   responsible_name?: string;
 
-  @IsOptional()
+  @IsOmittable()
   @IsDateString()
   due_date?: string;
 
-  @IsOptional()
+  @IsOmittable()
   @IsIn(['open', 'in_progress', 'done', 'overdue', 'cancelled'])
   status?: 'open' | 'in_progress' | 'done' | 'overdue' | 'cancelled';
 
-  @IsOptional()
+  @IsOmittable()
   @IsIn(['low', 'medium', 'high', 'critical'])
   priority?: 'low' | 'medium' | 'high' | 'critical';
 

@@ -128,7 +128,7 @@ describeFlows('Fluxos — pedido repetido', () => {
     const key = randomUUID();
     const body = documentForms['/pts'](records);
 
-    await send('/pts', key, { ...body, titulo: 42 }, [400]);
+    await send('/pts', key, { ...body, titulo: '' }, [400]);
     await send('/pts', key, body, [201]);
   });
 

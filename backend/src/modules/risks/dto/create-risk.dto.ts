@@ -12,6 +12,7 @@ import {
 import { Transform } from 'class-transformer';
 import { sanitizePlainTextTransform } from '../../../shared/utils/plain-text-sanitizer.util';
 import { Trim } from 'class-sanitizer';
+import { IsOmittable } from '../../../shared/dto/is-omittable.decorator';
 
 export class CreateRiskDto {
   @IsString()
@@ -88,7 +89,7 @@ export class CreateRiskDto {
   control_evidence?: boolean;
 
   @IsBoolean()
-  @IsOptional()
+  @IsOmittable()
   status?: boolean;
 
   @IsOptional()

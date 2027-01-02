@@ -1,4 +1,4 @@
-import { PartialType } from '@nestjs/mapped-types';
 import { CreateMedicalExamDto } from './create-medical-exam.dto';
+import { EditOf } from '../../../shared/dto/edit-of';
 
-export class UpdateMedicalExamDto extends PartialType(CreateMedicalExamDto) {}
+export class UpdateMedicalExamDto extends EditOf(CreateMedicalExamDto) {}

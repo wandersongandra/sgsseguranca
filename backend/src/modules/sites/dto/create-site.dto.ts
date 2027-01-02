@@ -8,6 +8,7 @@ import {
 import { Transform } from 'class-transformer';
 import { sanitizePlainTextTransform } from '../../../shared/utils/plain-text-sanitizer.util';
 import { Trim } from 'class-sanitizer';
+import { IsOmittable } from '../../../shared/dto/is-omittable.decorator';
 
 export class CreateSiteDto {
   @IsString()
@@ -41,7 +42,7 @@ export class CreateSiteDto {
   estado?: string;
 
   @IsBoolean()
-  @IsOptional()
+  @IsOmittable()
   status?: boolean;
 
   @IsOptional()

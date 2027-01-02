@@ -1,4 +1,4 @@
-import { PartialType } from '@nestjs/mapped-types';
 import { CreateServiceOrderDto } from './create-service-order.dto';
+import { EditOf } from '../../../shared/dto/edit-of';
 
-export class UpdateServiceOrderDto extends PartialType(CreateServiceOrderDto) {}
+export class UpdateServiceOrderDto extends EditOf(CreateServiceOrderDto) {}

@@ -141,7 +141,8 @@ export class ActivitiesService {
     updateActivityDto: DeepPartial<Activity>,
   ): Promise<Activity> {
     const activity = await this.findOne(id);
-    Object.assign(activity, updateActivityDto);
+    const { company_id: _tenant, ...changes } = updateActivityDto;
+    Object.assign(activity, changes);
     const saved = await this.activitiesRepository.save(activity);
     await this.invalidateCatalogCache(saved.company_id);
     return saved;

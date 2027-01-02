@@ -368,7 +368,7 @@ export class DidsService {
     // edição foi feita.
     const loadedVersion = did.row_version;
 
-    const { participants, ...rest } = updateDidDto;
+    const { participants, company_id: _tenant, ...rest } = updateDidDto;
     if (rest.site_id) {
       this.assertSiteAllowed(rest.site_id);
     }

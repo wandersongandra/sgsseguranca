@@ -4,6 +4,7 @@ import { json, urlencoded } from 'express';
 import { nulByteGuardMiddleware } from '../middleware/nul-byte-guard.middleware';
 import { protoPollutionMiddleware } from '../middleware/proto-pollution.middleware';
 import { StrictCoercionValidationPipe } from './strict-coercion-validation.pipe';
+import { describeValidationErrors } from './validation-messages';
 
 /** Maior corpo JSON ou de formulário aceito pela API. */
 export const REQUEST_BODY_LIMIT = '5mb';
@@ -25,7 +26,8 @@ export function applyRequestBodyParsing(app: INestApplication): void {
 
 /**
  * ValidationPipe global da API: descarta e rejeita campos fora do DTO,
- * converte tipos de query/params e resume os três primeiros erros na mensagem.
+ * converte tipos de query/params e resume os três primeiros erros na mensagem,
+ * em português e com o nome que a pessoa reconhece.
  *
  * A conversão implícita não pode trocar o valor enviado: objeto onde o DTO
  * espera texto, número ou data é recusado, e booleano escrito como texto
@@ -40,17 +42,14 @@ export function createGlobalValidationPipe(): ValidationPipe {
       enableImplicitConversion: true,
     },
     exceptionFactory: (errors) => {
-      const formattedErrors = errors.map((error) => ({
-        field: error.property,
-        errors: Object.values(error.constraints || {}),
-      }));
-      const summary = formattedErrors
+      const problems = describeValidationErrors(errors);
+      const summary = problems
         .slice(0, 3)
-        .map((e) => `${e.field}: ${e.errors[0]}`)
+        .map((problem) => `${problem.label}: ${problem.errors[0]}`)
         .join('; ');
       return new BadRequestException({
         message: `Dados inválidos — ${summary}`,
-        errors: formattedErrors,
+        errors: problems,
       });
     },
   });

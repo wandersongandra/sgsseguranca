@@ -19,6 +19,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { IsOmittable } from '../../../shared/dto/is-omittable.decorator';
 
 export class HeightChecklistItemDto {
   @IsString()
@@ -186,7 +187,7 @@ export class CreatePtDto {
   data_hora_fim: string;
 
   @IsString()
-  @IsOptional()
+  @IsOmittable()
   @IsEnum(['Pendente', 'Aprovada', 'Cancelada', 'Encerrada', 'Expirada'])
   status?: string;
 
@@ -234,23 +235,23 @@ export class CreatePtDto {
   objetivo_entrada?: string;
 
   @IsBoolean()
-  @IsOptional()
+  @IsOmittable()
   trabalho_altura?: boolean;
 
   @IsBoolean()
-  @IsOptional()
+  @IsOmittable()
   espaco_confinado?: boolean;
 
   @IsBoolean()
-  @IsOptional()
+  @IsOmittable()
   trabalho_quente?: boolean;
 
   @IsBoolean()
-  @IsOptional()
+  @IsOmittable()
   eletricidade?: boolean;
 
   @IsBoolean()
-  @IsOptional()
+  @IsOmittable()
   escavacao?: boolean;
 
   @IsInt()
@@ -348,7 +349,7 @@ export class CreatePtDto {
   @MaxLength(5000)
   analise_risco_rapida_observacoes?: string;
 
-  @IsOptional()
+  @IsOmittable()
   @IsArray()
   @ArrayMaxSize(50)
   @ValidateNested({ each: true })

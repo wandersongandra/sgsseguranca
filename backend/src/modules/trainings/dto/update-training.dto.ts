@@ -1,8 +1,8 @@
-import { PartialType } from '@nestjs/mapped-types';
 import { IsBoolean, IsOptional } from 'class-validator';
 import { CreateTrainingDto } from './create-training.dto';
+import { EditOf } from '../../../shared/dto/edit-of';
 
-export class UpdateTrainingDto extends PartialType(CreateTrainingDto) {
+export class UpdateTrainingDto extends EditOf(CreateTrainingDto) {
   /**
    * Quando uma alteração em campo assinado invalida as assinaturas existentes
    * do treinamento, o cliente deve reenviar a requisição com este campo como

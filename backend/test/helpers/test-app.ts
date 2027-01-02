@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access */
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource, Repository } from 'typeorm';
@@ -118,14 +118,10 @@ export class TestApp {
   seed: Record<TenantKey, SeedTenant>;
 
   /**
-   * @param options.pipeline `production` aplica os parsers de corpo (5 MB), a
-   *   proteção contra prototype pollution e o ValidationPipe da API real
-   *   (`src/shared/http/request-pipeline.ts`). O padrão mantém o pipeline
-   *   simplificado que as suítes E2E existentes usam.
+   * Com os parsers de corpo, as proteções e a validação que a API usa em
+   * produção (`src/shared/http/request-pipeline.ts`).
    */
-  static async create(
-    options: { pipeline?: 'default' | 'production' } = {},
-  ): Promise<TestApp> {
+  static async create(): Promise<TestApp> {
     const { AppModule } = await import('../../src/app.module');
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -133,25 +129,10 @@ export class TestApp {
     }).compile();
 
     const app = moduleFixture.createNestApplication();
-    if (options.pipeline === 'production') {
-      const { applyRequestBodyParsing, createGlobalValidationPipe } =
-        await import('../../src/shared/http/request-pipeline');
-      applyRequestBodyParsing(app);
-      app.useGlobalPipes(createGlobalValidationPipe());
-    } else {
-      const { REQUEST_BODY_LIMIT } =
-        await import('../../src/shared/http/request-pipeline');
-      const { json, urlencoded } = await import('express');
-      app.use(json({ limit: REQUEST_BODY_LIMIT }));
-      app.use(urlencoded({ extended: true, limit: REQUEST_BODY_LIMIT }));
-      app.useGlobalPipes(
-        new ValidationPipe({
-          whitelist: true,
-          forbidNonWhitelisted: true,
-          transform: true,
-        }),
-      );
-    }
+    const { applyRequestBodyParsing, createGlobalValidationPipe } =
+      await import('../../src/shared/http/request-pipeline');
+    applyRequestBodyParsing(app);
+    app.useGlobalPipes(createGlobalValidationPipe());
     app.useGlobalFilters(new AllExceptionsFilter());
     const cookieParser = resolveCookieParser();
     if (cookieParser) {

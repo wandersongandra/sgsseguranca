@@ -123,6 +123,7 @@ import {
 } from '../../shared/utils/document-calendar.util';
 import { dropStaleRelations } from '../../shared/database/stale-relations.util';
 import { RecordBusyException } from '../../shared/exceptions/conflict.exceptions';
+import { clearedAsNull } from '../../shared/utils/edited-value.util';
 
 type RdoPdfAccessAvailability = GovernedPdfAccessAvailability;
 
@@ -921,7 +922,7 @@ export class RdosService {
       );
     }
 
-    return normalized;
+    return clearedAsNull(normalized);
   }
 
   private assertRdoBusinessRules(

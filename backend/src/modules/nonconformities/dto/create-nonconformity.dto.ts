@@ -13,7 +13,7 @@ import {
 import { Transform } from 'class-transformer';
 import { Trim } from 'class-sanitizer';
 import { sanitizePlainTextTransform } from '../../../shared/utils/plain-text-sanitizer.util';
-import { PartialType } from '@nestjs/mapped-types';
+import { EditOf } from '../../../shared/dto/edit-of';
 
 export class CreateNonConformityDto {
   @IsString()
@@ -380,6 +380,4 @@ export class CreateNonConformityDto {
   checklist_id?: string;
 }
 
-export class UpdateNonConformityDto extends PartialType(
-  CreateNonConformityDto,
-) {}
+export class UpdateNonConformityDto extends EditOf(CreateNonConformityDto) {}

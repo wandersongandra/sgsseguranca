@@ -8,6 +8,7 @@ import {
   IsIn,
 } from 'class-validator';
 import type { MedicalExamAnnexVExposure } from '../entities/medical-exam.entity';
+import { IsOmittable } from '../../../shared/dto/is-omittable.decorator';
 
 const TIPOS_EXAME = [
   'admissional',
@@ -33,7 +34,7 @@ export class CreateMedicalExamDto {
   resultado: string;
 
   @IsIn(EXPOSICOES_ANEXO_V)
-  @IsOptional()
+  @IsOmittable()
   exposicao_anexo_v?: MedicalExamAnnexVExposure;
 
   @IsDateString()

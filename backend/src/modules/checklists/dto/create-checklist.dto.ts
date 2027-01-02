@@ -21,6 +21,7 @@ import {
   CHECKLIST_STATUS_VALUES,
   type ChecklistStatus,
 } from '../types/checklist-item.type';
+import { IsOmittable } from '../../../shared/dto/is-omittable.decorator';
 
 export class CreateChecklistDto {
   @IsString()
@@ -63,7 +64,7 @@ export class CreateChecklistDto {
   company_id?: never;
 
   @IsString()
-  @IsOptional()
+  @IsOmittable()
   @IsEnum(CHECKLIST_STATUS_VALUES, {
     message: 'Status inválido. Use Conforme, Não Conforme ou Pendente',
   })
@@ -116,7 +117,7 @@ export class CreateChecklistDto {
   is_modelo?: boolean;
 
   @IsBoolean()
-  @IsOptional()
+  @IsOmittable()
   ativo?: boolean;
 
   @IsString()
