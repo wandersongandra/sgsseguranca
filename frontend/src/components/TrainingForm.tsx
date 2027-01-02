@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
+import { warnInvalidForm } from '@/lib/form-errors';
 import { toInputDateValue } from '@/lib/date/safeFormat';
 import { logger } from '@/lib/logger';
 import { PageHeader } from '@/components/layout';
@@ -857,7 +858,7 @@ export function TrainingForm({ id }: TrainingFormProps) {
       />
 
       <form
-        onSubmit={handleSubmit(onSubmit)}
+        onSubmit={handleSubmit(onSubmit, warnInvalidForm)}
         className="space-y-5 rounded-[var(--ds-radius-xl)] border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-6 shadow-[var(--ds-shadow-sm)]"
       >
         <fieldset

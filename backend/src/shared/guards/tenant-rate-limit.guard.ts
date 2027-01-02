@@ -71,7 +71,7 @@ export const getTenantRateLimitRoute = (
  * - Rotas públicas (@Public()) são ignoradas
  *
  * O plano padrão operacional é configurável por TENANT_RATE_LIMIT_DEFAULT_PLAN
- * e, na ausência de configuração, cai para STARTER. Se no futuro o token carregar
+ * e, na ausência de configuração, cai para ENTERPRISE. Se no futuro o token carregar
  * um plano explícito, o middleware de tenant já propaga esse valor com segurança.
  */
 @Injectable()

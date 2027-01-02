@@ -13,6 +13,7 @@ import { ListPageLayout, type MetricItem } from '@/components/layout';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
+import { extractApiErrorMessage } from '@/lib/error-handler';
 import { Permission } from '@/lib/permissions';
 import { selectedTenantStore } from '@/lib/selectedTenantStore';
 import { sessionStore } from '@/lib/sessionStore';
@@ -45,7 +46,7 @@ function monthStartIso() {
 }
 
 export default function ExpensesPage() {
-  const { hasPermission } = useAuth();
+  const { hasPermission, user } = useAuth();
   const canViewExpenses = hasPermission(Permission.CAN_VIEW_EXPENSES);
   const canManageExpenses = hasPermission(Permission.CAN_MANAGE_EXPENSES);
   const [reports, setReports] = useState<ExpenseReport[]>([]);
@@ -183,7 +184,11 @@ export default function ExpensesPage() {
         setUsersLoaded(true);
         setForm((current) => ({
           ...current,
-          responsible_id: current.responsible_id || usersList[0]?.id || '',
+          responsible_id:
+            current.responsible_id ||
+            usersList.find(({ id }) => id === user?.id)?.id ||
+            usersList[0]?.id ||
+            '',
         }));
       } catch (error) {
         logger.error('Erro ao carregar responsáveis das despesas:', error);
@@ -196,7 +201,7 @@ export default function ExpensesPage() {
 
     usersLoadPromiseRef.current = loadPromise;
     await loadPromise;
-  }, [activeCompanyId, usersLoaded]);
+  }, [activeCompanyId, user?.id, usersLoaded]);
 
   useEffect(() => {
     void loadData();
@@ -227,7 +232,9 @@ export default function ExpensesPage() {
       window.location.href = `/dashboard/expenses/${report.id}`;
     } catch (error) {
       logger.error('Erro ao criar prestação:', error);
-      toast.error('Erro ao criar prestação de despesas.');
+      toast.error(
+        await extractApiErrorMessage(error, 'Erro ao criar prestação de despesas.'),
+      );
     } finally {
       setSubmitting(false);
     }

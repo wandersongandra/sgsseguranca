@@ -139,7 +139,7 @@ export function AuditForm({ id }: AuditFormProps) {
     setValue,
     getValues,
     watch,
-    formState: { errors, isValid, isSubmitting },
+    formState: { errors, isSubmitting },
   } = useForm<AuditFormData>({
     resolver: zodResolver(auditSchema),
     mode: 'onBlur',
@@ -1447,7 +1447,7 @@ export function AuditForm({ id }: AuditFormProps) {
         </Link>
         <button
           type="submit"
-          disabled={loading || isSubmitting || !isValid}
+          disabled={loading || isSubmitting}
           className="flex items-center space-x-2 rounded-lg bg-[var(--ds-color-action-primary)] px-10 py-2 text-sm font-bold text-[var(--ds-color-action-primary-foreground)] shadow-lg transition-all hover:bg-[var(--ds-color-action-primary-hover)] disabled:opacity-50 active:scale-95"
         >
           {loading ? (

@@ -1882,10 +1882,12 @@ export class UsersService {
   async deriveHmacKey(userId: string, pin: string): Promise<Buffer> {
     const user = await this.usersRepository.findOne({
       where: { id: userId },
-      select: ['id', 'signature_pin_hash', 'signature_pin_salt'],
+      select: ['id', 'nome', 'signature_pin_hash', 'signature_pin_salt'],
     });
     if (!user?.signature_pin_hash || !user.signature_pin_salt) {
-      throw new BadRequestException('PIN de assinatura não configurado.');
+      throw new BadRequestException(
+        `${user?.nome ?? 'Esta pessoa'} ainda não criou o PIN de assinatura.`,
+      );
     }
     const pinOk = await this.passwordService.compare(
       pin,

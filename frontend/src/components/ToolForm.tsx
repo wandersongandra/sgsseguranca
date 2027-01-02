@@ -50,7 +50,7 @@ export function ToolForm({ id }: ToolFormProps) {
     handleSubmit,
     reset,
     setFocus,
-    formState: { errors, isValid, isSubmitting },
+    formState: { errors, isSubmitting },
   } = useForm<ToolFormData>({
     resolver: zodResolver(toolSchema),
     mode: 'onBlur',
@@ -275,7 +275,7 @@ export function ToolForm({ id }: ToolFormProps) {
           </Link>
           <button
             type="submit"
-            disabled={loading || isSubmitting || !isValid}
+            disabled={loading || isSubmitting}
             className="flex items-center rounded-[var(--ds-radius-md)] bg-[var(--ds-color-action-primary)] px-4 py-2 text-sm font-medium text-[var(--ds-color-action-primary-foreground)] transition-colors hover:bg-[var(--ds-color-action-primary-hover)] disabled:opacity-50"
           >
             <Save className="mr-2 h-4 w-4" />

@@ -309,7 +309,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
     setValue,
     getValues,
     watch,
-    formState: { errors, isValid, isSubmitting },
+    formState: { errors, isSubmitting },
   } = useForm<NonConformityFormData>({
     resolver: zodResolver(nonConformitySchema),
     mode: "onBlur",
@@ -2328,7 +2328,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
         </button>
         <button
           type="submit"
-          disabled={loading || isSubmitting || !isValid || formIsReadOnly}
+          disabled={loading || isSubmitting || formIsReadOnly}
           className="flex items-center space-x-2 rounded-lg bg-[var(--ds-color-action-primary)] px-4 py-2 text-sm font-medium text-[var(--ds-color-action-primary-foreground)] hover:bg-[var(--ds-color-action-primary-hover)] disabled:opacity-60"
         >
           {loading ? (

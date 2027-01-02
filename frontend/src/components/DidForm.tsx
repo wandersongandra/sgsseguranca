@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Mail, Printer, Save } from 'lucide-react';
 import { toast } from 'sonner';
+import { warnInvalidForm } from '@/lib/form-errors';
 import { Button } from '@/components/ui/button';
 import { InlineLoadingState } from '@/components/ui/state';
 import {
@@ -74,7 +75,7 @@ export function DidForm({ id }: DidFormProps) {
     watch,
     setValue,
     getValues,
-    formState: { errors, isValid, isSubmitting },
+    formState: { errors, isSubmitting },
   } = useForm<DidFormData>({
     resolver: zodResolver(didSchema),
     mode: 'onBlur',
@@ -371,7 +372,7 @@ export function DidForm({ id }: DidFormProps) {
   }
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="mx-auto max-w-6xl pb-16">
+    <form onSubmit={handleSubmit(onSubmit, warnInvalidForm)} className="mx-auto max-w-6xl pb-16">
       {fetching ? (
         <div className="rounded-[var(--ds-radius-xl)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] p-6 shadow-[var(--ds-shadow-sm)]">
           <InlineLoadingState
@@ -447,7 +448,7 @@ export function DidForm({ id }: DidFormProps) {
                 size="lg"
                 className="w-full sm:w-auto"
                 loading={saving || isSubmitting}
-                disabled={isReadOnly || !isValid}
+                disabled={isReadOnly}
               >
                 {!saving && !isSubmitting ? <Save className="h-4 w-4" /> : null}
                 {id ? 'Salvar alterações' : 'Salvar DID'}

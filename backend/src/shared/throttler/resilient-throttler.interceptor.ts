@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   Injectable,
   NestInterceptor,
@@ -22,6 +23,9 @@ type AuthenticatedRequest = Request & {
     remoteAddress?: string;
   };
 };
+
+/** Com ou sem a versão da API no endereço. */
+const LOGIN_ROUTE = /^(\/v\d+)?\/auth\/login\/?$/i;
 
 /**
  * Interceptor de Rate Limiting Resiliente
@@ -61,7 +65,7 @@ export class ResilientThrottlerInterceptor implements NestInterceptor {
       throw new HttpException(
         {
           statusCode: 429,
-          message: 'Too many requests, please try again later',
+          message: 'Muitos pedidos seguidos. Aguarde um minuto.',
           retryAfter,
         },
         HttpStatus.TOO_MANY_REQUESTS,
@@ -88,6 +92,13 @@ export class ResilientThrottlerInterceptor implements NestInterceptor {
 
     // Fallback: IP resolvido pela autoridade de transporte central.
     const ip = getRequestIp(request) || 'unknown';
+
+    // No login conta cada pessoa: a obra inteira usa a mesma internet.
+    const cpf = (request.body as { cpf?: unknown } | undefined)?.cpf;
+    if (LOGIN_ROUTE.test(request.path) && typeof cpf === 'string') {
+      const person = createHash('sha256').update(cpf.replace(/\D/g, ''));
+      return `ip:${ip}:cpf:${person.digest('hex').slice(0, 16)}`;
+    }
 
     return `ip:${ip}`;
   }
