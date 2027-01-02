@@ -1,4 +1,4 @@
-import { PartialType } from '@nestjs/mapped-types';
 import { CreateCatDto } from './create-cat.dto';
+import { EditOf } from '../../../shared/dto/edit-of';
 
-export class UpdateCatDto extends PartialType(CreateCatDto) {}
+export class UpdateCatDto extends EditOf(CreateCatDto) {}

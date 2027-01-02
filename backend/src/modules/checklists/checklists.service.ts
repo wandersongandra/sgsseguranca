@@ -2716,8 +2716,10 @@ export class ChecklistsService {
     if (updateChecklistDto.auditado_por_id !== undefined) {
       checklist.auditado_por_id = updateChecklistDto.auditado_por_id;
     }
-    if (updateChecklistDto.data_auditoria) {
-      checklist.data_auditoria = new Date(updateChecklistDto.data_auditoria);
+    if (updateChecklistDto.data_auditoria !== undefined) {
+      checklist.data_auditoria = updateChecklistDto.data_auditoria
+        ? new Date(updateChecklistDto.data_auditoria)
+        : null;
     }
 
     checklist.status = this.deriveChecklistStatus({

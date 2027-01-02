@@ -20,6 +20,7 @@ import {
   USER_IDENTITY_TYPES,
   UserIdentityType,
 } from '../constants/user-identity.constant';
+import { IsOmittable } from '../../../shared/dto/is-omittable.decorator';
 
 export class CreateUserDto {
   @ApiProperty({
@@ -129,7 +130,7 @@ export class CreateUserDto {
     default: true,
   })
   @IsBoolean({ message: ValidationMessages.IS_BOOLEAN('Status') })
-  @IsOptional()
+  @IsOmittable()
   status?: boolean;
 
   @ApiPropertyOptional({
@@ -139,6 +140,6 @@ export class CreateUserDto {
     default: UserIdentityType.SYSTEM_USER,
   })
   @IsIn(USER_IDENTITY_TYPES)
-  @IsOptional()
+  @IsOmittable()
   identity_type?: UserIdentityType;
 }

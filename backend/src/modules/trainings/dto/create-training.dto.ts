@@ -14,12 +14,10 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { IsOmittable } from '../../../shared/dto/is-omittable.decorator';
 
 const emptyStringToNull = ({ value }: { value: unknown }) =>
   typeof value === 'string' && value.trim() === '' ? null : value;
-
-const emptyStringToUndefined = ({ value }: { value: unknown }) =>
-  typeof value === 'string' && value.trim() === '' ? undefined : value;
 
 export class TrainingInstructorDto {
   @IsString()
@@ -48,11 +46,11 @@ export class CreateTrainingDto {
   carga_horaria?: number;
 
   @IsBoolean()
-  @IsOptional()
+  @IsOmittable()
   obrigatorio_para_funcao?: boolean;
 
   @IsBoolean()
-  @IsOptional()
+  @IsOmittable()
   bloqueia_operacao_quando_vencido?: boolean;
 
   @IsDateString()
@@ -102,12 +100,10 @@ export class CreateTrainingDto {
   })
   company_id?: never;
 
-  @Transform(emptyStringToUndefined)
   @IsUUID()
   @IsOptional()
   auditado_por_id?: string;
 
-  @Transform(emptyStringToUndefined)
   @IsDateString()
   @IsOptional()
   data_auditoria?: string;

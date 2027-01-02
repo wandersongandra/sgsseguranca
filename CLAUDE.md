@@ -21,6 +21,8 @@ SGS é um SaaS multi-tenant de SST (Saúde e Segurança do Trabalho) para empres
 - Entities carregadas via `autoLoadEntities: true`.
 - Entidade que registra um fato (documento, assinatura, treinamento) aponta pessoas com `() => DocumentUser`, nunca `() => User`: com `User`, quem sai da empresa some do documento.
 - Toda rota com corpo declara uma classe DTO concreta no `@Body()`: tipo genérico ou objeto solto passa sem validação nenhuma. Sem valor padrão no DTO de criação: a edição herda e grava o que ninguém enviou. O fluxo `system-wiring` falha nos dois casos.
+- DTO de edição é `EditOf(CreateXDto)`, nunca `PartialType`: assim `null` só vale onde o cadastro aceita "sem valor". Campo que pode não vir, mas que o banco não aceita vazio, usa `@IsOmittable()` no lugar de `@IsOptional()`.
+- No corpo, `""` em data, número, sim/não, UUID ou lista chega ao serviço como `null`. Na edição, grave o vazio (`editedValue`, `clearedAsNull`): com `??` ou `||`, o que a pessoa apagou continua no documento. O fluxo `blank-fields` confere isso em todos os documentos.
 - Trocou `x_id` numa entidade carregada com a relação `x`: chame `dropStaleRelations(entidade)` antes do `save`. O TypeORM grava o id da relação e ignora a coluna, sem erro. Os E2E falham se faltar.
 - Módulos registrados em `src/infra/config/modules.config.ts` por domínio.
 - Nunca usar URL com `-pooler` em `DATABASE_URL` (quebra RLS). `DATABASE_MIGRATION_URL` pode usar pooler.

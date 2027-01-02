@@ -10,6 +10,7 @@ import {
 import { Transform } from 'class-transformer';
 import { sanitizePlainTextTransform } from '../../../shared/utils/plain-text-sanitizer.util';
 import { Trim } from 'class-sanitizer';
+import { IsOmittable } from '../../../shared/dto/is-omittable.decorator';
 
 export class CreateMachineDto {
   @IsString()
@@ -32,7 +33,7 @@ export class CreateMachineDto {
 
   @IsNumber()
   @Min(0)
-  @IsOptional()
+  @IsOmittable()
   horimetro_atual?: number;
 
   @IsString()
@@ -48,7 +49,7 @@ export class CreateMachineDto {
   requisitos_seguranca?: string;
 
   @IsBoolean()
-  @IsOptional()
+  @IsOmittable()
   status?: boolean;
 
   @IsOptional()

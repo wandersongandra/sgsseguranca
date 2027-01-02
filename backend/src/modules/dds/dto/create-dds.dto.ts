@@ -11,6 +11,7 @@ import {
   MinLength,
   MaxLength,
 } from 'class-validator';
+import { IsOmittable } from '../../../shared/dto/is-omittable.decorator';
 
 export class CreateDdsDto {
   @IsString()
@@ -29,7 +30,7 @@ export class CreateDdsDto {
   data: string;
 
   @IsBoolean()
-  @IsOptional()
+  @IsOmittable()
   is_modelo?: boolean;
 
   @IsOptional()

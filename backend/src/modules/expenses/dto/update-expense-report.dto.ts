@@ -7,25 +7,26 @@ import {
   IsUUID,
   MaxLength,
 } from 'class-validator';
+import { IsOmittable } from '../../../shared/dto/is-omittable.decorator';
 
 const trimString = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
 
 export class UpdateExpenseReportDto {
   @IsDateString()
-  @IsOptional()
+  @IsOmittable()
   period_start?: string;
 
   @IsDateString()
-  @IsOptional()
+  @IsOmittable()
   period_end?: string;
 
   @IsUUID()
-  @IsOptional()
+  @IsOmittable()
   site_id?: string;
 
   @IsUUID()
-  @IsOptional()
+  @IsOmittable()
   responsible_id?: string;
 
   @Transform(trimString)

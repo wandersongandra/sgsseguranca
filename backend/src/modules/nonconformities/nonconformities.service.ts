@@ -78,6 +78,7 @@ import {
   RecordBusyException,
   VersionConflictException,
 } from '../../shared/exceptions/conflict.exceptions';
+import { clearedAsNull } from '../../shared/utils/edited-value.util';
 
 export enum NcStatus {
   ABERTA = 'ABERTA',
@@ -1197,7 +1198,7 @@ export class NonConformitiesService {
       payload.checklist_id = dto.checklist_id;
     }
 
-    return payload;
+    return clearedAsNull(payload);
   }
 
   private async validateLinkedRecords(

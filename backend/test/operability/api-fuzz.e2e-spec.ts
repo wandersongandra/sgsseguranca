@@ -384,7 +384,7 @@ describeE2E('API fuzz sweep', () => {
   }
 
   beforeAll(async () => {
-    testApp = await TestApp.create({ pipeline: 'production' });
+    testApp = await TestApp.create();
     await testApp.resetDatabase();
 
     admin = await testApp.loginAs(Role.ADMIN_GERAL, 'tenantA');

@@ -18,6 +18,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
+import { IsOmittable } from '../../../shared/dto/is-omittable.decorator';
 
 const trimString = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -199,44 +200,44 @@ export class CreateRdoDto {
   @ArrayMaxSize(100)
   @ValidateNested({ each: true })
   @Type(() => MaoDeObraItemDto)
-  @IsOptional()
+  @IsOmittable()
   mao_de_obra?: MaoDeObraItemDto[];
 
   @IsArray()
   @ArrayMaxSize(100)
   @ValidateNested({ each: true })
   @Type(() => EquipamentoItemDto)
-  @IsOptional()
+  @IsOmittable()
   equipamentos?: EquipamentoItemDto[];
 
   @IsArray()
   @ArrayMaxSize(100)
   @ValidateNested({ each: true })
   @Type(() => MaterialItemDto)
-  @IsOptional()
+  @IsOmittable()
   materiais_recebidos?: MaterialItemDto[];
 
   @IsArray()
   @ArrayMaxSize(100)
   @ValidateNested({ each: true })
   @Type(() => ServicoItemDto)
-  @IsOptional()
+  @IsOmittable()
   servicos_executados?: ServicoItemDto[];
 
   @IsArray()
   @ArrayMaxSize(100)
   @ValidateNested({ each: true })
   @Type(() => OcorrenciaItemDto)
-  @IsOptional()
+  @IsOmittable()
   ocorrencias?: OcorrenciaItemDto[];
 
   // Flags
   @IsBoolean()
-  @IsOptional()
+  @IsOmittable()
   houve_acidente?: boolean;
 
   @IsBoolean()
-  @IsOptional()
+  @IsOmittable()
   houve_paralisacao?: boolean;
 
   @Transform(trimString)

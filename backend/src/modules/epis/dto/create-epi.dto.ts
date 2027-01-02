@@ -11,6 +11,7 @@ import {
 import { Transform } from 'class-transformer';
 import { sanitizePlainTextTransform } from '../../../shared/utils/plain-text-sanitizer.util';
 import { Trim } from 'class-sanitizer';
+import { IsOmittable } from '../../../shared/dto/is-omittable.decorator';
 
 export class CreateEpiDto {
   @IsString()
@@ -36,7 +37,7 @@ export class CreateEpiDto {
   descricao?: string;
 
   @IsBoolean()
-  @IsOptional()
+  @IsOmittable()
   status?: boolean;
 
   @IsInt()

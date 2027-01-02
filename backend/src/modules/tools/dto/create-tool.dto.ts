@@ -8,6 +8,7 @@ import {
 import { Transform } from 'class-transformer';
 import { sanitizePlainTextTransform } from '../../../shared/utils/plain-text-sanitizer.util';
 import { Trim } from 'class-sanitizer';
+import { IsOmittable } from '../../../shared/dto/is-omittable.decorator';
 
 export class CreateToolDto {
   @IsString()
@@ -35,7 +36,7 @@ export class CreateToolDto {
   descricao?: string;
 
   @IsBoolean()
-  @IsOptional()
+  @IsOmittable()
   status?: boolean;
 
   @IsOptional()

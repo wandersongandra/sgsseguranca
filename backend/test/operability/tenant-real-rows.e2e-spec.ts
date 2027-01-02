@@ -18,6 +18,8 @@
  * Inside company A, the technician of one site reads every route the same way
  * against rows of another site, its people and its documents.
  */
+import type { Type } from '@nestjs/common';
+import { getMetadataStorage } from 'class-validator';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
@@ -28,6 +30,9 @@ import {
   type DiscoveredEndpoint,
   type HttpMethod,
 } from './route-discovery';
+
+/** Mail is off in the tests: the route answers 503 before it reads anything. */
+const SERVICE_OFF = new Set(['POST /mail/send-stored-document']);
 
 const describeE2E =
   process.env.E2E_INFRA_AVAILABLE === 'false' ? describe.skip : describe;
@@ -448,23 +453,16 @@ describeE2E('Empresa B contra as linhas reais da empresa A', () => {
     return { status: 429, text: '' };
   }
 
-  function validationMessages(text: string): string[] {
-    const found: string[] = [];
-    const collect = (value: unknown): void => {
-      if (typeof value === 'string') found.push(...value.split(/;|\n|—/));
-      else if (Array.isArray(value)) value.forEach(collect);
-      else if (value && typeof value === 'object') {
-        Object.values(value).forEach(collect);
-      }
-    };
+  /** Top-level body fields that the validation refused. */
+  function refusedFields(text: string): string[] {
     try {
-      collect((JSON.parse(text) as { message?: unknown }).message);
+      const { error } = JSON.parse(text) as {
+        error?: { details?: Array<{ field: string }> };
+      };
+      return (error?.details ?? []).map(({ field }) => field.split(/[.[]/)[0]);
     } catch {
       return [];
     }
-    return found.map((message) =>
-      message.trim().replace(/^[\w.]+:\s+(?=[\w.]+\s)/, ''),
-    );
   }
 
   /** An id of company A that fits the name of a body field. */
@@ -485,26 +483,30 @@ describeE2E('Empresa B contra as linhas reais da empresa A', () => {
     return (table && rows.get(table)) || personA;
   }
 
-  function valueFromMessage(field: string, message: string): unknown {
-    const each = /each value/.test(message);
+  /** A value that satisfies the rules the body class sets for the field. */
+  function valueFor(type: Type<object>, field: string): unknown {
+    const rules = getMetadataStorage()
+      .getTargetValidationMetadatas(type, '', false, false)
+      .filter((rule) => rule.propertyName === field);
+    const rule = (...names: string[]) =>
+      rules.find(({ name }) => names.includes(name ?? ''));
+    const each = rules.some((item) => item.each);
     const list = (value: unknown) => (each ? [value] : value);
-    const options = /following values: (.+)$/.exec(message)?.[1];
-    const length = /longer than or equal to (\d+)/.exec(message)?.[1];
-    if (/UUID/i.test(message)) return list(referenceFor(field));
-    if (options) return list(options.split(',')[0].trim());
-    if (/ISO 8601|date/i.test(message)) return '2027-01-10';
-    if (/array/i.test(message)) return [referenceFor(field)];
-    if (/boolean/i.test(message)) return true;
-    if (/number|integer|positive|less than|greater than/i.test(message)) {
-      return 1;
-    }
-    if (/e-?mail/i.test(message)) return 'empresa-b@example.com';
-    if (length) return 'x'.repeat(Number(length));
-    return /string|empty|defined/i.test(message) ? 'texto' : undefined;
+    const choices = rule('isIn', 'isEnum')?.constraints?.[0] as object;
+    const length = rule('minLength', 'isLength')?.constraints?.[0] as number;
+    if (rule('isUuid')) return list(referenceFor(field));
+    if (choices) return list(Object.values(choices)[0]);
+    if (rule('isDateString', 'isIso8601')) return '2027-01-10';
+    if (rule('isArray')) return [referenceFor(field)];
+    if (rule('isBoolean')) return true;
+    if (rule('isInt', 'isNumber')) return 1;
+    if (rule('isEmail')) return 'empresa-b@example.com';
+    if (length) return 'x'.repeat(length);
+    return rule('isString', 'isNotEmpty', 'isDefined') ? 'texto' : undefined;
   }
 
   /**
-   * Builds the body from the validation messages, field by field, pointing
+   * Builds the body from the fields that the validation refuses, pointing
    * every reference at company A, until the route looks at the record.
    */
   async function sendWithLearnedBody(
@@ -517,17 +519,10 @@ describeE2E('Empresa B contra as linhas reais da empresa A', () => {
       answer = await send(endpoint.method, url, sessionB, { body });
       if (answer.status !== 400) break;
       let changed = false;
-      for (const message of validationMessages(answer.text)) {
-        const field = /^([a-zA-Z_]\w*)\s/.exec(message)?.[1];
-        if (!field) continue;
-        if (/should not exist/.test(message)) {
-          changed = field in body || changed;
-          delete body[field];
-          continue;
-        }
-        const value = valueFromMessage(field, message);
+      for (const field of refusedFields(answer.text)) {
+        const value = endpoint.bodyType && valueFor(endpoint.bodyType, field);
         if (
-          value !== undefined &&
+          value != null &&
           JSON.stringify(body[field]) !== JSON.stringify(value)
         ) {
           body[field] = value;
@@ -581,7 +576,7 @@ describeE2E('Empresa B contra as linhas reais da empresa A', () => {
   // ---- suite ----------------------------------------------------------------
 
   beforeAll(async () => {
-    testApp = await TestApp.create({ pipeline: 'production' });
+    testApp = await TestApp.create();
     await testApp.resetDatabase();
     companyA = testApp.getTenant('tenantA');
     personA = testApp.getUser('tenantA', Role.TRABALHADOR).id;
@@ -637,7 +632,9 @@ describeE2E('Empresa B contra as linhas reais da empresa A', () => {
       if (leaked.length > 0) {
         leaks.push(`${routeName(endpoint)}: ${leaked.join(', ')}`);
       }
-      if (answer.status >= 500) {
+      const expectedOff =
+        answer.status === 503 && SERVICE_OFF.has(routeName(endpoint));
+      if (answer.status >= 500 && !expectedOff) {
         failures.push(`${routeName(endpoint)}: ${answer.status}`);
       }
       if (endpoint.method !== 'GET') {

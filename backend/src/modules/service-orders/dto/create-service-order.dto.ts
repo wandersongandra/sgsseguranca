@@ -10,6 +10,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { IsOmittable } from '../../../shared/dto/is-omittable.decorator';
 
 const OS_STATUSES = ['ativo', 'concluido', 'cancelado'];
 
@@ -59,7 +60,7 @@ export class CreateServiceOrderDto {
   responsabilidades?: string;
 
   @IsIn(OS_STATUSES)
-  @IsOptional()
+  @IsOmittable()
   status?: string;
 
   @IsDateString()

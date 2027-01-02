@@ -600,11 +600,6 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
       );
     }
     const nextPriority = dto.priority || entity.priority;
-    const nextSlaDays =
-      dto.sla_days ||
-      entity.sla_days ||
-      DEFAULT_SLA_BY_PRIORITY[nextPriority] ||
-      DEFAULT_SLA_BY_PRIORITY.medium;
 
     if (dto.title !== undefined) entity.title = dto.title;
     if (dto.description !== undefined) entity.description = dto.description;
@@ -622,7 +617,13 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
     }
     if (dto.due_date !== undefined) entity.due_date = new Date(dto.due_date);
     if (dto.priority !== undefined) entity.priority = nextPriority;
-    if (dto.sla_days !== undefined) entity.sla_days = nextSlaDays;
+    // Em branco, vale o prazo padrão da prioridade, como no cadastro.
+    if (dto.sla_days !== undefined) {
+      entity.sla_days =
+        dto.sla_days ||
+        DEFAULT_SLA_BY_PRIORITY[nextPriority] ||
+        DEFAULT_SLA_BY_PRIORITY.medium;
+    }
     if (dto.evidence_notes !== undefined) {
       entity.evidence_notes = dto.evidence_notes;
     }

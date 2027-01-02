@@ -48,6 +48,17 @@ export default tseslint.config(
         },
       ],
       'prettier/prettier': ['error', { endOfLine: 'auto' }],
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: ['@nestjs/mapped-types', '@nestjs/swagger'].map((name) => ({
+            name,
+            importNames: ['PartialType'],
+            message:
+              'Use EditOf (src/shared/dto/edit-of.ts): o PartialType aceita null em campo obrigatório.',
+          })),
+        },
+      ],
     },
   },
 );

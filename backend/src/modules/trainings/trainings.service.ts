@@ -509,7 +509,7 @@ export class TrainingsService {
         new Date(createTrainingDto.data_conclusao)
     ) {
       throw new BadRequestException(
-        'Data de vencimento não pode ser anterior à data de conclusão.',
+        'A data de vencimento precisa ser depois da data de conclusão.',
       );
     }
     const training = this.trainingsRepository.create({
@@ -1003,7 +1003,7 @@ export class TrainingsService {
       new Date(vencimento) <= new Date(conclusao)
     ) {
       throw new BadRequestException(
-        'Data de vencimento não pode ser anterior à data de conclusão.',
+        'A data de vencimento precisa ser depois da data de conclusão.',
       );
     }
   }
