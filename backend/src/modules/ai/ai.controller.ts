@@ -29,6 +29,7 @@ import { CreateAssistedNonConformityDto } from './dto/create-assisted-nonconform
 import { CreateAssistedPtDto } from './dto/create-assisted-pt.dto';
 import { CreateAssistedDdsDto, GenerateDdsDto } from './dto/generate-dds.dto';
 import { GenerateSophieReportDto } from './dto/generate-sophie-report.dto';
+import { SuggestAprRiskItemsDto } from './dto/suggest-apr-risk-items.dto';
 
 @Controller('ai')
 @UseGuards(
@@ -130,15 +131,7 @@ export class AiController {
     Role.COLABORADOR,
   )
   @Authorize('can_use_ai')
-  async suggestAprRiskItems(
-    @Body()
-    body: {
-      tipo_atividade: string;
-      descricao?: string;
-      frente?: string;
-      area?: string;
-    },
-  ) {
+  async suggestAprRiskItems(@Body() body: SuggestAprRiskItemsDto) {
     return this.sophieFacade.suggestAprRiskItemsByActivityType({
       tipoAtividade: body.tipo_atividade,
       descricao: body.descricao,

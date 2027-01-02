@@ -12,6 +12,7 @@ import {
 import { Throttle } from '@nestjs/throttler';
 import { Request } from 'express';
 import { PushService } from './push.service';
+import { CreatePushSubscriptionDto } from './dto/create-push-subscription.dto';
 import { JwtAuthGuard } from '../../modules/auth/jwt-auth.guard';
 import { AuditAction as ForensicAuditAction } from '../../shared/decorators/audit-action.decorator';
 import { TenantGuard } from '../../shared/guards/tenant.guard';
@@ -51,8 +52,7 @@ export class PushController {
   @Authorize('can_manage_push_subscriptions')
   async subscribe(
     @Req() req: RequestWithUser,
-    @Body()
-    subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
+    @Body() subscription: CreatePushSubscriptionDto,
   ) {
     const { userId, tenantId } = this.extractIdentity(req);
     await this.pushService.addSubscription({ userId, tenantId }, subscription);

@@ -1,9 +1,6 @@
 import {
-  Post,
   Get,
-  Patch,
   Delete,
-  Body,
   Param,
   ParseUUIDPipe,
   UseGuards,
@@ -63,22 +60,12 @@ export abstract class BaseController<
     }
   }
 
-  @Post()
-  @Roles(Role.ADMIN_GERAL, Role.ADMIN_EMPRESA, Role.TST)
-  @Authorize('can_manage_catalogs')
-  @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Criar novo registro' })
-  @ApiResponse({
-    status: 201,
-    description: 'Criado com sucesso',
-  })
-  @ApiResponse({
-    status: 400,
-    description: 'Dados inválidos',
-  })
-  async create(@Body() createDto: CreateDto): Promise<T> {
-    return this.service.create(createDto);
-  }
+  /**
+   * Criar e editar são escritos em cada controller, com a classe de entrada no
+   * `@Body()`. Herdados daqui, o tipo seria genérico, some na compilação, e o
+   * ValidationPipe deixaria o corpo passar inteiro para o banco.
+   */
+  abstract create(createDto: CreateDto): Promise<T>;
 
   @Get()
   @Authorize('can_manage_catalogs')
@@ -124,29 +111,7 @@ export abstract class BaseController<
     return this.service.findOne(id);
   }
 
-  @Patch(':id')
-  @Roles(Role.ADMIN_GERAL, Role.ADMIN_EMPRESA, Role.TST)
-  @Authorize('can_manage_catalogs')
-  @ApiOperation({ summary: 'Atualizar registro' })
-  @ApiParam({
-    name: 'id',
-    type: String,
-    description: 'ID do registro',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Atualizado com sucesso',
-  })
-  @ApiResponse({
-    status: 404,
-    description: 'Não encontrado',
-  })
-  async update(
-    @Param('id', new ParseUUIDPipe()) id: string,
-    @Body() updateDto: UpdateDto,
-  ): Promise<T> {
-    return this.service.update(id, updateDto);
-  }
+  abstract update(id: string, updateDto: UpdateDto): Promise<T>;
 
   @Delete(':id')
   @Roles(Role.ADMIN_GERAL)

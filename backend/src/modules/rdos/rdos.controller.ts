@@ -380,11 +380,8 @@ export class RdosController {
   )
   @Roles(Role.ADMIN_GERAL, Role.ADMIN_EMPRESA, Role.TST, Role.SUPERVISOR)
   @Authorize('can_manage_rdos')
-  savePdfLegacy(
-    @Param('id', new ParseUUIDPipe()) id: string,
-    @Body() body: { filename?: string },
-  ) {
-    return this.rdosService.markPdfSaved(id, body);
+  savePdfLegacy(@Param('id', new ParseUUIDPipe()) id: string) {
+    return this.rdosService.markPdfSaved(id);
   }
 
   @Post(':id/file')

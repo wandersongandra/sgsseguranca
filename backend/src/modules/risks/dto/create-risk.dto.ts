@@ -89,7 +89,7 @@ export class CreateRiskDto {
 
   @IsBoolean()
   @IsOptional()
-  status?: boolean = true;
+  status?: boolean;
 
   @IsOptional()
   @IsEmpty({

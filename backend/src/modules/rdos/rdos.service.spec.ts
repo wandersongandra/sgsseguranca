@@ -1584,11 +1584,9 @@ describe('RdosService', () => {
     });
     repository.findOne.mockResolvedValue(rdo);
 
-    await expect(
-      service.markPdfSaved(RDO_ID, {
-        filename: 'rdo-2026.pdf',
-      }),
-    ).rejects.toThrow('POST /rdos/:id/generate-final-pdf');
+    await expect(service.markPdfSaved(RDO_ID)).rejects.toThrow(
+      'POST /rdos/:id/generate-final-pdf',
+    );
     expect(rdoAuditService.recordEvent).toHaveBeenCalledWith(
       RDO_ID,
       'LEGACY_SAVE_PDF_ATTEMPT',

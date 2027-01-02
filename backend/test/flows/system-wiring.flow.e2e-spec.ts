@@ -1,7 +1,9 @@
 import { ModulesContainer } from '@nestjs/core';
+import { plainToInstance } from 'class-transformer';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HealthController } from '../../src/modules/health/health.controller';
+import { discoverEndpoints } from '../operability/route-discovery';
 import { describeFlows, useFlowKit } from './flow-kit';
 
 const SRC = join(__dirname, '../../src');
@@ -78,5 +80,43 @@ describeFlows('Fluxos — saúde do sistema', () => {
 
     expect([...missing]).toEqual([]);
     expect(seen.size).toBe(optional.size);
+  });
+
+  /**
+   * EPIs, máquinas e ferramentas herdavam criar e editar de uma classe
+   * genérica. O tipo some na compilação, e o corpo ia inteiro para o banco: dava
+   * para apagar um cadastro editando `deleted_at`.
+   */
+  it('toda rota que recebe um corpo declara a classe que o valida', () => {
+    const endpoints = discoverEndpoints(kit.testApp.app);
+    expect(endpoints.filter((route) => route.bodyDto).length).toBeGreaterThan(
+      100,
+    );
+    expect(
+      endpoints
+        .filter((route) => route.readsBody && route.bodyFields === null)
+        .map((route) => `${route.method} ${route.path}`),
+    ).toEqual([]);
+  });
+
+  /**
+   * A edição herda a classe do cadastro. Com `status = true` lá, corrigir o
+   * nome de uma pessoa desativada a reativava.
+   */
+  it('nenhuma edição preenche um campo que ninguém enviou', () => {
+    const filled = discoverEndpoints(kit.testApp.app).flatMap((route) => {
+      if (!route.bodyType || !['PATCH', 'PUT'].includes(route.method)) {
+        return [];
+      }
+      const body = plainToInstance(route.bodyType, {}) as Record<
+        string,
+        unknown
+      >;
+      return Object.keys(body)
+        .filter((field) => body[field] !== undefined)
+        .map((field) => `${route.method} ${route.path}: ${field}`);
+    });
+
+    expect(filled).toEqual([]);
   });
 });

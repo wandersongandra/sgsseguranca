@@ -37,7 +37,7 @@ export class CreateEpiDto {
 
   @IsBoolean()
   @IsOptional()
-  status?: boolean = true;
+  status?: boolean;
 
   @IsInt()
   @Min(0)
