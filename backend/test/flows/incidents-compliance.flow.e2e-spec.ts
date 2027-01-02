@@ -9,6 +9,7 @@ import {
   describeFlows,
   today,
   useFlowKit,
+  PNG_1X1,
 } from './flow-kit';
 
 type StatusBody = { id: string; status: string };
@@ -134,6 +135,48 @@ describeFlows(
           },
         );
         ncId = created.body.id;
+      });
+
+      /**
+       * A tela manda a lista de anexos que ela conhece. Aberta antes da foto de
+       * um colega, ou vinda de um rascunho, essa lista apagava a evidência.
+       */
+      it('a edição que não cita uma foto não a apaga; o botão de excluir, sim', async () => {
+        const path = `/nonconformities/${ncId}`;
+        const photos = async () =>
+          (
+            await kit.actors.tst.get<{ anexos: string[] }>(path, {
+              expect: 200,
+            })
+          ).body.anexos;
+
+        await kit.actors.tst.post(`${path}/attachments`, {
+          expect: 201,
+          kind: 'transition',
+          attach: [
+            {
+              field: 'file',
+              buffer: PNG_1X1,
+              filename: 'prensa.png',
+              contentType: 'image/png',
+            },
+          ],
+        });
+        await kit.actors.tst.patch(path, {
+          expect: 200,
+          kind: 'transition',
+          body: { ato_inseguro: 'Operação sem bloqueio', anexos: [] },
+        });
+        expect(await photos()).toHaveLength(1);
+        await kit.actors.tst.get(`${path}/attachments/0/access`, {
+          expect: 200,
+        });
+
+        await kit.actors.tst.delete(`${path}/attachments/0`, {
+          expect: 200,
+          kind: 'transition',
+        });
+        expect(await photos()).toEqual([]);
       });
 
       it('abre a ação corretiva a partir da NC e a conclui', async () => {

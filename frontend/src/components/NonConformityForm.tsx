@@ -129,14 +129,6 @@ const MAX_CAPTURE_DIMENSION = 1600;
 
 type NonConformityAttachmentFormValue = { url: string };
 
-function getGovernedAttachmentReferences(
-  attachments?: Array<{ url: string }> | null,
-): string[] {
-  return (attachments || [])
-    .map((attachment) => attachment.url)
-    .filter((url) => Boolean(parseGovernedNcAttachmentReference(url)));
-}
-
 function getLegacyAttachmentReferences(
   attachments?: string[] | null,
 ): string[] {
@@ -309,6 +301,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
     setValue,
     getValues,
     watch,
+    subscribe,
     formState: { errors, isSubmitting },
   } = useForm<NonConformityFormData>({
     resolver: zodResolver(nonConformitySchema),
@@ -360,36 +353,17 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
     );
   };
 
-  const currentValues = watch();
-  const autosaveValues: NonConformityFormData = {
-    ...currentValues,
-    // Referências legadas podem ser URLs privadas; o rascunho local mantém
-    // apenas os identificadores governados e a fonte original segue no servidor.
-    anexos: getGovernedAttachmentReferences(currentValues.anexos).map((url) => ({
-      url,
-    })),
-  };
   const { hasDraft, restoreDraft, discardDraft, clearDraft } =
     useFormAutosave<NonConformityFormData>({
-      formId: `${activeCompanyId || "session"}.${id ? `edit-${id}` : "new-nc"}`,
-      currentValues: autosaveValues,
+      formId: id ? `edit-${id}` : "new-nc",
+      form: { subscribe, getValues },
       enabled: canManageNc && online && !isClosedNc,
       onRestore: (draft) => {
-        const legacyAttachments = Array.from(
-          legacyAttachmentReferencesRef.current,
-        ).filter(
-          (attachment) =>
-            !pendingLegacyAttachmentRemovalsRef.current.has(attachment),
-        );
         reset({
           ...draft,
           status: id
             ? loadedStatus ?? normalizeNcStatus(draft.status)
             : NcStatus.ABERTA,
-          anexos: toNcAttachmentFormValues([
-            ...legacyAttachments,
-            ...getGovernedAttachmentReferences(draft.anexos),
-          ]),
         });
       },
     });

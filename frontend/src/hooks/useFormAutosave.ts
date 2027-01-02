@@ -1,128 +1,115 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { secureOfflineDB } from "@/lib/offline-db-secure";
-import { logger } from "@/lib/logger";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { FieldValues, UseFormReturn } from "react-hook-form";
 import { toast } from "sonner";
+import {
+  deleteFormDraft,
+  formDraftKey,
+  readFormDraft,
+  saveFormDraft,
+} from "@/lib/form-draft";
+import { createOfflineCacheContext } from "@/lib/offline-cache";
 
-interface UseFormAutosaveOptions<T> {
+const SAVE_DELAY_MS = 1500;
+
+interface UseFormAutosaveOptions<T extends FieldValues> {
   formId: string;
-  currentValues: T;
+  form: Pick<UseFormReturn<T>, "subscribe" | "getValues">;
   onRestore: (draft: T) => void;
   enabled?: boolean;
 }
 
-export function useFormAutosave<T>({
+/**
+ * Guarda no aparelho o que a pessoa digitou e ainda não salvou.
+ *
+ * Só há rascunho depois de uma edição dela. Gravar a tela em branco tomaria o
+ * lugar do que ela escreveu antes, e o aviso apareceria para quem só abriu o
+ * formulário. As mudanças chegam por assinatura: a tela não é redesenhada a
+ * cada tecla.
+ */
+export function useFormAutosave<T extends FieldValues>({
   formId,
-  currentValues,
+  form: { subscribe, getValues },
   onRestore,
   enabled = true,
 }: UseFormAutosaveOptions<T>) {
-  const [hasDraft, setHasDraft] = useState(false);
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
-  const draftRef = useRef<T | null>(null);
-  const isFirstMount = useRef(true);
+  const key = formDraftKey(formId);
+  const [found, setFound] = useState<{ key: string; values: T } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const lastContent = useRef<string | null>(null);
 
-  const draftKey = `sgs.draft.${formId}`;
-
-  // Verifica se há rascunho salvo no IndexedDB seguro no mount
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
-    if (!enabled) {
-      draftRef.current = null;
-      isFirstMount.current = true;
-      setHasDraft(false);
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    draftRef.current = null;
-    isFirstMount.current = true;
-    setHasDraft(false);
-
-    async function checkDraft() {
-      try {
-        const savedDraft = await secureOfflineDB.get<T>("sgs-cache", draftKey);
-        if (savedDraft && !cancelled) {
-          draftRef.current = savedDraft;
-          setHasDraft(true);
-        }
-      } catch (err) {
-        logger.warn("Erro ao buscar rascunho de formulário:", err);
-      }
-    }
-    void checkDraft();
+    void readFormDraft<T>(key).then((values) => {
+      if (values && !cancelled) setFound({ key, values });
+    });
     return () => {
       cancelled = true;
     };
-  }, [draftKey, enabled]);
+  }, [key, enabled]);
 
-  // Hook de Debounce para salvar rascunhos de forma assíncrona ao mudar os valores
   useEffect(() => {
-    // Evita salvar no primeiro render/mount
-    if (!enabled) {
-      isFirstMount.current = true;
-      return;
-    }
-    if (isFirstMount.current) {
-      isFirstMount.current = false;
-      return;
-    }
+    if (!enabled) return;
+    const context = createOfflineCacheContext();
 
-    setSaveStatus("saving");
-    const timer = setTimeout(async () => {
-      try {
-        await secureOfflineDB.set("sgs-cache", draftKey, currentValues);
-        setSaveStatus("saved");
-        // Voltar ao estado idle após um tempo visual
-        setTimeout(() => setSaveStatus("idle"), 2000);
-      } catch (err) {
-        logger.warn("Erro ao gravar rascunho automaticamente:", err);
-        setSaveStatus("idle");
-      }
-    }, 1500); // 1.5s debounce
+    const save = () => {
+      clearTimeout(timer.current);
+      timer.current = undefined;
+      const values = getValues();
+      const content = JSON.stringify(values);
+      if (content === lastContent.current) return;
+      lastContent.current = content;
+      void saveFormDraft(key, values, context);
+    };
 
-    return () => clearTimeout(timer);
-  }, [currentValues, draftKey, enabled]);
+    const unsubscribe = subscribe({
+      formState: { values: true, isDirty: true },
+      callback: ({ isDirty }) => {
+        if (!isDirty) return;
+        clearTimeout(timer.current);
+        timer.current = setTimeout(save, SAVE_DELAY_MS);
+      },
+    });
 
-  // Restaura o rascunho na tela
+    // O celular pode encerrar a página assim que ela sai da frente.
+    const saveBeforeHiding = () => {
+      if (timer.current && document.visibilityState === "hidden") save();
+    };
+    document.addEventListener("visibilitychange", saveBeforeHiding);
+
+    return () => {
+      clearTimeout(timer.current);
+      timer.current = undefined;
+      unsubscribe();
+      document.removeEventListener("visibilitychange", saveBeforeHiding);
+    };
+  }, [key, enabled, subscribe, getValues]);
+
+  /** O documento foi salvo ou o rascunho, descartado: não grava de novo. */
+  const clearDraft = useCallback(async () => {
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    lastContent.current = JSON.stringify(getValues());
+    setFound(null);
+    await deleteFormDraft(key);
+  }, [key, getValues]);
+
+  const hasDraft = enabled && found?.key === key;
+
   const restoreDraft = () => {
-    if (draftRef.current) {
-      onRestore(draftRef.current);
-      setHasDraft(false);
-      toast.success("Rascunho recuperado com sucesso!");
-    }
+    if (!hasDraft) return;
+    // O que o rascunho não guarda (anexo, assinatura) fica como está na tela.
+    onRestore({ ...getValues(), ...found.values });
+    setFound(null);
+    toast.success("Rascunho recuperado com sucesso!");
   };
 
-  // Descarta o rascunho salvo
   const discardDraft = async () => {
-    try {
-      await secureOfflineDB.del("sgs-cache", draftKey);
-      setHasDraft(false);
-      draftRef.current = null;
-      toast.info("Rascunho descartado.");
-    } catch (err) {
-      logger.warn("Erro ao descartar rascunho:", err);
-    }
+    await clearDraft();
+    toast.info("Rascunho descartado.");
   };
 
-  // Limpa o rascunho ao finalizar/enviar o formulário com sucesso
-  const clearDraft = async () => {
-    try {
-      await secureOfflineDB.del("sgs-cache", draftKey);
-      setHasDraft(false);
-      draftRef.current = null;
-    } catch (err) {
-      logger.warn("Erro ao limpar rascunho:", err);
-    }
-  };
-
-  return {
-    hasDraft,
-    saveStatus,
-    restoreDraft,
-    discardDraft,
-    clearDraft,
-  };
+  return { hasDraft, restoreDraft, discardDraft, clearDraft };
 }

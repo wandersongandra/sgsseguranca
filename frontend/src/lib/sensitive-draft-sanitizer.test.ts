@@ -54,6 +54,20 @@ describe("sanitizeSensitiveDraftValue", () => {
     expect(sanitizeSensitiveDraftValue(draft)).toEqual(draft);
   });
 
+  it("guarda o texto da evidência que a pessoa escreveu, e não o arquivo", () => {
+    expect(
+      sanitizeSensitiveDraftValue({
+        evidencia_observada: "Guarda-corpo solto no 2º pavimento",
+        verificacao_evidencias: "Peça trocada",
+        evidencias: [{ nome: "foto.jpg", hash: "abc" }],
+        evidenceLatitude: -19.9,
+      }),
+    ).toEqual({
+      evidencia_observada: "Guarda-corpo solto no 2º pavimento",
+      verificacao_evidencias: "Peça trocada",
+    });
+  });
+
   it.each(["imageDataUrl", "trabalhador_cpf", "rg", "fotos", "presignedUrl", "emailContato"])(
     "remove %s",
     (key) => {
