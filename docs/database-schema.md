@@ -449,7 +449,7 @@ Interações com a IA Sophie (tabela grande — particionar, TTL 1 ano)
 ### `pdf_integrity_records`
 | Coluna | Tipo |
 |--------|------|
-| hash | varchar(64), unique |
+| hash | varchar(64), único por empresa (`hash`, `company_id`) |
 | original_name, signed_by_user_id, company_id | |
 
 ### `document_download_grants`
