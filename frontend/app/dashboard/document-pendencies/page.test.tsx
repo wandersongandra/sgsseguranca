@@ -5,6 +5,7 @@ const resolveDocumentPendencyAction = jest.fn();
 const retryDocumentPendencyImport = jest.fn();
 const findPaginatedCompanies = jest.fn();
 const findAllSites = jest.fn();
+const getSelectedTenant = jest.fn();
 const useAuth = jest.fn();
 const subscribe = jest.fn((listener?: unknown) => {
   void listener;
@@ -57,10 +58,7 @@ jest.mock("next/navigation", () => ({
 
 jest.mock("@/lib/selectedTenantStore", () => ({
   selectedTenantStore: {
-    get: () => ({
-      companyId: "company-1",
-      companyName: "Empresa Demo",
-    }),
+    get: () => getSelectedTenant(),
     subscribe,
   },
 }));
@@ -86,6 +84,10 @@ describe("DocumentPendenciesPage", () => {
     });
     useAuth.mockReturnValue({
       isAdminGeral: false,
+    });
+    getSelectedTenant.mockReturnValue({
+      companyId: "company-1",
+      companyName: "Empresa Demo",
     });
     findPaginatedCompanies.mockResolvedValue({
       data: [
@@ -349,6 +351,8 @@ describe("DocumentPendenciesPage", () => {
   }, 30000);
 
   it("permite filtrar por obra sem ser administrador geral", async () => {
+    // Só o administrador geral tem empresa escolhida.
+    getSelectedTenant.mockReturnValue(null);
     const { default: DocumentPendenciesPage } = await import("./page");
 
     render(<DocumentPendenciesPage />);
