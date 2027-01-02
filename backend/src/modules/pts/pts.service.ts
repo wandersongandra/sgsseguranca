@@ -25,7 +25,7 @@ import {
   QueryFailedError,
   Repository,
 } from 'typeorm';
-import { jsonToExcelBuffer } from '../../shared/utils/excel.util';
+import { queryToExcelBuffer } from '../../shared/utils/excel-export.util';
 import { escapeLikePattern } from '../../shared/utils/sql.util';
 import {
   Pt,
@@ -3732,6 +3732,7 @@ export class PtsService {
     const qb = this.ptsRepository
       .createQueryBuilder('pt')
       .select([
+        'pt.id',
         'pt.numero',
         'pt.titulo',
         'pt.status',
@@ -3745,18 +3746,16 @@ export class PtsService {
     if (!isSuperAdmin && siteScope !== 'all') {
       qb.andWhere('pt.site_id IN (:...siteIds)', { siteIds });
     }
-    const pts = await qb.getMany();
-
-    const rows = pts.map((p) => ({
-      Número: p.numero,
-      Título: p.titulo,
-      Status: p.status,
-      'Data/Hora Início': formatBrazilDateTime(p.data_hora_inicio),
-      'Data/Hora Fim': formatBrazilDateTime(p.data_hora_fim),
-      'Criado em': formatBrazilDate(p.created_at),
-    }));
-
-    return jsonToExcelBuffer(rows, 'PTs');
+    return queryToExcelBuffer(qb, 'PTs', (pts) =>
+      pts.map((p) => ({
+        Número: p.numero,
+        Título: p.titulo,
+        Status: p.status,
+        'Data/Hora Início': formatBrazilDateTime(p.data_hora_inicio),
+        'Data/Hora Fim': formatBrazilDateTime(p.data_hora_fim),
+        'Criado em': formatBrazilDate(p.created_at),
+      })),
+    );
   }
 
   async getAnalyticsOverview(): Promise<{
