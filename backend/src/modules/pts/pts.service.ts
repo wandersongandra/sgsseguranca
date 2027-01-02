@@ -64,6 +64,7 @@ import { RiskCalculationService } from '../../shared/services/risk-calculation.s
 import { AuditService } from '../audit-trail/audit.service';
 import { AuditAction } from '../audit-trail/enums/audit-action.enum';
 import { AuditLog } from '../audit-trail/entities/audit-log.entity';
+import { documentChanges } from '../audit-trail/document-changes.util';
 import { RequestContext } from '../../shared/middleware/request-context.middleware';
 import {
   WorkerOperationalStatusService,
@@ -4988,10 +4989,7 @@ export class PtsService {
         action: params.action,
         entity: 'PT',
         entityId: params.entityId,
-        changes: {
-          before: params.before ?? null,
-          after: params.after ?? null,
-        },
+        changes: documentChanges(Pt, params.before, params.after),
         ip: (RequestContext.get('ip') as string) || 'unknown',
         userAgent: RequestContext.get('userAgent') || 'unknown',
         companyId,

@@ -173,10 +173,10 @@ export class DocumentGovernanceService {
               registryEntryId: registryEntry.id,
               documentCode: registryEntry.document_code,
               documentType: registryEntry.document_type,
-              title: registryEntry.title,
+              // Sem título nem nome do arquivo: trazem o nome da pessoa, e esta
+              // trilha não pode ser alterada para apagá-lo.
               keyFingerprint: storageKeyFingerprint(registryEntry.file_key),
               folderPath: registryEntry.folder_path,
-              originalName: registryEntry.original_name,
               mimeType: registryEntry.mime_type,
               fileHash: registryEntry.file_hash,
             },
@@ -318,9 +318,8 @@ export class DocumentGovernanceService {
               ? storageKeyFingerprint(registryEntry.file_key)
               : null,
             folderPath: registryEntry?.folder_path || null,
-            originalName: registryEntry?.original_name || null,
             fileHash: registryEntry?.file_hash || null,
-            ...(input.trailMetadata || {}),
+            ...input.trailMetadata,
           },
         },
         { manager },
