@@ -13,14 +13,14 @@ export type AiRouteContext = {
 
 const defaultContext: AiRouteContext = {
   title: 'Chat da SOPHIE',
-  subtitle: 'Chat assistente para ideias, documentos, analise de imagem, riscos e orientacao tecnica.',
+  subtitle: 'Chat assistente para ideias, documentos, análise de imagem, riscos e orientação técnica.',
   icon: ShieldCheck,
   assistantIntro:
     'Sou a SOPHIE da SGS. Posso ajudar com ideias, montar APR, PT, NC e outros documentos, além de analisar imagens e orientar decisões operacionais.',
   promptPrefix:
     'Contexto atual: chat da SOPHIE prestando apoio geral de SST no sistema SGS — Sistema de Gestão de Segurança. Atue como suporte técnico para o TST, com foco em ideias práticas, construção de documentos e decisões operacionais objetivas.',
   suggestions: [
-    'Analise os riscos desta foto e diga as acoes imediatas.',
+    'Analise os riscos desta foto e diga as ações imediatas.',
     'Me ajude a montar um documento com base neste contexto.',
     'Me dê ideias objetivas para melhorar esta operação.',
     'Quais bloqueios impedem liberar esta atividade com segurança?',
@@ -33,14 +33,14 @@ const contexts: Array<{ matcher: (pathname: string) => boolean; context: AiRoute
     matcher: (pathname) => matchesPathSegment(pathname, '/dashboard/tst'),
     context: {
       title: 'Chat da SOPHIE',
-      subtitle: 'Suporte ao TST em campo com bloqueios, pendencias do dia, ideias rápidas e analise visual de risco.',
+      subtitle: 'Suporte ao TST em campo com bloqueios, pendências do dia, ideias rápidas e análise visual de risco.',
       icon: Radio,
       assistantIntro:
         'Estou no modo TST em campo. Posso priorizar pendências do dia, analisar imagens, validar bloqueios e orientar a liberação operacional.',
       promptPrefix:
         'Contexto atual: tela TST em campo com pendências do dia, consulta por CPF, bloqueios operacionais, fila offline e suporte para análise rápida de risco.',
       suggestions: [
-        'Analise esta imagem e aponte risco critico imediato.',
+        'Analise esta imagem e aponte risco crítico imediato.',
         'Quais prioridades devo atacar primeiro nesta operação?',
         'Como avaliar rapidamente um trabalhador bloqueado por CPF?',
         'Quais ações imediatas tomar em caso de risco crítico em campo?',

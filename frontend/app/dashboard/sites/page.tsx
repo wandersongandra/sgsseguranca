@@ -1,7 +1,9 @@
 'use client';
 import { logger } from '@/lib/logger';
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLatestRequest } from '@/hooks/useLatestRequest';
+import { useDebounce } from '@/hooks/useDebounce';
 import Link from 'next/link';
 import { Building2, MapPinned, Pencil, Plus, QrCode, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -23,6 +25,7 @@ import {
   CatalogMobileCard,
   catalogMobileActionClassName,
 } from '../components/CatalogMobileCard';
+import { formatCountLabel } from '@/lib/count-label';
 
 const inputClassName =
   'w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-2.5 text-sm text-[var(--ds-color-text-primary)] motion-safe:transition-all motion-safe:duration-[var(--ds-motion-base)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]';
@@ -32,7 +35,7 @@ export default function SitesPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const deferredSearchTerm = useDebounce(searchTerm);
   const [qrSiteId, setQrSiteId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
@@ -47,7 +50,9 @@ export default function SitesPage() {
     setPage((current) => Math.min(lastPage, current + 1));
   }, [lastPage, setPage]);
 
+  const beginSitesRequest = useLatestRequest();
   const loadSites = useCallback(async () => {
+    const isLatest = beginSitesRequest();
     try {
       setLoading(true);
       setLoadError(null);
@@ -56,17 +61,19 @@ export default function SitesPage() {
         limit: 10,
         search: deferredSearchTerm || undefined,
       });
+      if (!isLatest()) return;
       setSites(response.data);
       setTotal(response.total);
       setLastPage(response.lastPage);
     } catch (error) {
+      if (!isLatest()) return;
       logger.error('Erro ao carregar sites:', error);
-      setLoadError('Nao foi possivel carregar a lista de obras/setores.');
+      setLoadError('Não foi possível carregar a lista de obras/setores.');
       toast.error('Erro ao carregar lista de obras/setores.');
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [deferredSearchTerm, page]);
+  }, [beginSitesRequest, deferredSearchTerm, page]);
 
   useEffect(() => {
     void loadSites();
@@ -80,7 +87,7 @@ export default function SitesPage() {
     await runWithMutationLock(deleteMutationLock, async () => {
       try {
         await sitesService.delete(id);
-        toast.success('Obra/Setor excluido com sucesso');
+        toast.success('Obra/Setor excluído com sucesso');
         if (sites.length === 1 && page > 1) {
           setPage((current) => current - 1);
           return;
@@ -125,7 +132,7 @@ export default function SitesPage() {
       <ListPageLayout
         eyebrow="Estrutura de campo"
         title="Obras/Setores"
-        description="Gerencie as obras e setores usados nos fluxos de campo, mobilizacao e DDS."
+        description="Gerencie as obras e setores usados nos fluxos de campo, mobilização e DDS."
         icon={<MapPinned className="h-5 w-5" />}
         actions={
           <Link href="/dashboard/sites/new" className={buttonVariants()}>
@@ -140,10 +147,10 @@ export default function SitesPage() {
           {
             label: 'Total cadastrado',
             value: summary.total,
-            note: 'Obras e setores disponiveis no ambiente.',
+            note: 'Obras e setores disponíveis no ambiente.',
           },
           {
-            label: 'Resultados visiveis',
+            label: 'Resultados visíveis',
             value: summary.visiveis,
             note: 'Registros no recorte atual da busca.',
             tone: 'primary',
@@ -151,13 +158,13 @@ export default function SitesPage() {
           {
             label: 'Com cidade informada',
             value: summary.comCidade,
-            note: 'Estruturas com localizacao mais completa.',
+            note: 'Estruturas com localização mais completa.',
             tone: 'success',
           },
             ]
         }
         toolbarTitle="Base de obras/setores"
-        toolbarDescription={`${total} obra(s)/setor(es) encontrada(s) com busca por nome, cidade e UF.`}
+        toolbarDescription={`${formatCountLabel(total, 'obra/setor encontrado', 'obras/setores encontrados')} com busca por nome, cidade e UF.`}
         toolbarContent={
           <div className="ds-list-search">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ds-color-text-muted)]" />
@@ -197,7 +204,7 @@ export default function SitesPage() {
               description={
                 deferredSearchTerm
                   ? 'Nenhum resultado corresponde ao filtro aplicado.'
-                  : 'Ainda nao existem obras/setores cadastrados para este tenant.'
+                  : 'Ainda não existem obras/setores cadastrados para este tenant.'
               }
               action={
                 !deferredSearchTerm ? (
@@ -223,8 +230,8 @@ export default function SitesPage() {
               <TableRow>
                 <TableHead>Nome</TableHead>
                 <TableHead>Cidade/Estado</TableHead>
-                <TableHead>Data de criacao</TableHead>
-                <TableHead className="text-right">Acoes</TableHead>
+                <TableHead>Data de criação</TableHead>
+                <TableHead className="text-right">Ações</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

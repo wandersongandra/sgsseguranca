@@ -1,7 +1,9 @@
 'use client';
 
 import { logger } from '@/lib/logger';
-import { useCallback, useDeferredValue, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLatestRequest } from '@/hooks/useLatestRequest';
+import { useDebounce } from '@/hooks/useDebounce';
 import Link from 'next/link';
 import { ClipboardList, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -28,7 +30,7 @@ export default function ActivitiesPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const deferredSearchTerm = useDebounce(searchTerm);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [lastPage, setLastPage] = useState(1);
@@ -42,7 +44,9 @@ export default function ActivitiesPage() {
     setPage((current) => Math.min(lastPage, current + 1));
   }, [lastPage, setPage]);
 
+  const beginActivitiesRequest = useLatestRequest();
   const loadActivities = useCallback(async () => {
+    const isLatest = beginActivitiesRequest();
     try {
       setLoading(true);
       setLoadError(null);
@@ -51,17 +55,19 @@ export default function ActivitiesPage() {
         limit: 10,
         search: deferredSearchTerm || undefined,
       });
+      if (!isLatest()) return;
       setActivities(response.data);
       setTotal(response.total);
       setLastPage(response.lastPage);
     } catch (error) {
+      if (!isLatest()) return;
       logger.error('Erro ao carregar atividades:', error);
-      setLoadError('Nao foi possivel carregar a lista de atividades.');
+      setLoadError('Não foi possível carregar a lista de atividades.');
       toast.error('Erro ao carregar lista de atividades.');
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [deferredSearchTerm, page]);
+  }, [beginActivitiesRequest, deferredSearchTerm, page]);
 
   useEffect(() => {
     void loadActivities();
@@ -75,7 +81,7 @@ export default function ActivitiesPage() {
     await runWithMutationLock(deleteMutationLock, async () => {
       try {
         await activitiesService.delete(id);
-        toast.success('Atividade excluida com sucesso');
+        toast.success('Atividade excluída com sucesso');
         if (activities.length === 1 && page > 1) {
           setPage((current) => current - 1);
           return;
@@ -83,7 +89,7 @@ export default function ActivitiesPage() {
         void loadActivities();
       } catch (error) {
         logger.error('Erro ao excluir atividade:', error);
-        toast.error('Erro ao excluir atividade. Verifique dependencias e tente novamente.');
+        toast.error('Erro ao excluir atividade. Verifique dependências e tente novamente.');
       }
     });
   }
@@ -153,7 +159,7 @@ export default function ActivitiesPage() {
             description={
               deferredSearchTerm
                 ? 'Nenhum resultado corresponde ao filtro aplicado.'
-                : 'Ainda nao existem atividades cadastradas para este tenant.'
+                : 'Ainda não existem atividades cadastradas para este tenant.'
             }
             action={
               !deferredSearchTerm ? (

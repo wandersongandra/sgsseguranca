@@ -28,6 +28,7 @@ import {
 } from "@/lib/dashboard/compliance";
 import { daysUntilCivilDate } from "@/lib/date/safeFormat";
 import { isTemporarilyVisibleDashboardRoute } from "@/lib/temporarilyHiddenModules";
+import { formatCountLabel } from "@/lib/count-label";
 
 type PendingApprovals = DashboardSummaryResponse["pendingApprovals"];
 type RiskSummary = DashboardSummaryResponse["riskSummary"];
@@ -169,7 +170,7 @@ export default function DashboardPage() {
     if (pendingQueue.summary.critical > 0) {
       return {
         tone: "danger" as const,
-        title: `${pendingQueue.summary.critical} item(ns) crítico(s) na fila`,
+        title: `${formatCountLabel(pendingQueue.summary.critical, "item crítico", "itens críticos")} na fila`,
         description:
           "Existem pendências que exigem tratativa imediata antes de seguir com a rotina operacional.",
       };
@@ -178,7 +179,7 @@ export default function DashboardPage() {
     if (pendingQueue.summary.slaBreached > 0) {
       return {
         tone: "warning" as const,
-        title: `${pendingQueue.summary.slaBreached} item(ns) fora do SLA`,
+        title: `${formatCountLabel(pendingQueue.summary.slaBreached, "item", "itens")} fora do SLA`,
         description:
           "A operação está estável, mas a fila já contém atrasos que precisam ser tratados hoje.",
       };

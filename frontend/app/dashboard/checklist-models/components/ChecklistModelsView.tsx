@@ -39,6 +39,7 @@ import { ResponsiveDataList } from "@/components/ui/responsive-data-list";
 import { useAuth } from "@/context/AuthContext";
 import { Permission } from "@/lib/permissions";
 import { runWithMutationLock } from "@/lib/mutation-lock";
+import { formatCountLabel } from "@/lib/count-label";
 
 const SendMailModal = dynamic(
   () =>
@@ -282,7 +283,7 @@ export function ChecklistModelsView({
       }
       toolbarActions={
         <>
-          <span className="ds-toolbar-chip">{filteredModels.length} visível(is)</span>
+          <span className="ds-toolbar-chip">{formatCountLabel(filteredModels.length, "visível", "visíveis")}</span>
           <span className="ds-toolbar-chip">{total} total</span>
         </>
       }

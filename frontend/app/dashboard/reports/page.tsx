@@ -12,6 +12,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useLatestRequest } from "@/hooks/useLatestRequest";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import {
@@ -60,6 +61,7 @@ import { extractApiErrorMessage } from "@/lib/error-handler";
 import { safeFormatDate } from "@/lib/date/safeFormat";
 import { safeExternalArtifactUrl } from "@/lib/security/safe-external-url";
 import { Permission, type AppPermission } from "@/lib/permissions";
+import { formatCountLabel } from "@/lib/count-label";
 
 const SendMailModal = dynamic(
   () =>
@@ -74,7 +76,7 @@ function enrichReportForPdf(
 ) {
   return {
     ...report,
-    companyName: companyName?.trim() || "Empresa nao informada",
+    companyName: companyName?.trim() || "Empresa não informada",
     companyLogoUrl: companyLogoUrl ?? null,
   };
 }
@@ -137,7 +139,7 @@ function resolveJobStateVariant(
 function resolveJobStateLabel(state: string) {
   switch (state) {
     case "completed":
-      return "Concluido";
+      return "Concluído";
     case "failed":
       return "Falhou";
     case "active":
@@ -358,15 +360,19 @@ export default function ReportsPage() {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
   }, []);
 
+  const beginReportsRequest = useLatestRequest();
   const loadReports = useCallback(async () => {
+    const isLatest = beginReportsRequest();
     try {
       setLoading(true);
       setReportsError(null);
       const response = await reportsService.findPaginated({ page, limit: 9 });
+      if (!isLatest()) return;
       setReports(response.data);
       setTotal(response.total);
       setLastPage(response.lastPage);
     } catch (error) {
+      if (!isLatest()) return;
       logger.error("Erro ao carregar relatórios:", error);
       setReportsError(
         await extractApiErrorMessage(
@@ -375,9 +381,9 @@ export default function ReportsPage() {
         ),
       );
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [page]);
+  }, [beginReportsRequest, page]);
 
   const loadOperations = useCallback(
     async (mode: "initial" | "refresh" = "initial") => {
@@ -870,10 +876,10 @@ export default function ReportsPage() {
               variant="accent"
               className="w-fit uppercase tracking-[0.14em]"
             >
-              RELATORIOS
+              RELATÓRIOS
             </Badge>
             <div>
-              <CardTitle className="text-xl">RELATORIOS</CardTitle>
+              <CardTitle className="text-xl">RELATÓRIOS</CardTitle>
               <CardDescription className="mt-1 max-w-3xl">
                 Escolha o modelo de relatório na central, gere o consolidado
                 mensal ou abra a rotina específica do relatório fotográfico e
@@ -885,7 +891,7 @@ export default function ReportsPage() {
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="info">Total: {total}</Badge>
             {lastGeneratedJobId ? (
-              <Badge variant="neutral">Ultimo job: {lastGeneratedJobId}</Badge>
+              <Badge variant="neutral">Último job: {lastGeneratedJobId}</Badge>
             ) : null}
             <Button
               type="button"
@@ -1021,7 +1027,7 @@ export default function ReportsPage() {
             >
               {selectedReportType === "monthly"
                 ? generating
-                  ? "Gerando relatorio"
+                  ? "Gerando relatório"
                   : selectedReportOption.ctaLabel
                 : selectedReportOption.ctaLabel}
             </Button>
@@ -1057,7 +1063,7 @@ export default function ReportsPage() {
           tone="warning"
         />
         <SummaryCard
-          title="PDF concluidos"
+          title="PDF concluídos"
           value={queueStats.completed}
           description="Jobs finalizados com sucesso"
           icon={<CheckCircle2 className="h-4 w-4" />}
@@ -1066,7 +1072,7 @@ export default function ReportsPage() {
         <SummaryCard
           title="PDF falhos"
           value={queueStats.failed}
-          description="Geracoes com erro"
+          description="Gerações com erro"
           icon={<AlertTriangle className="h-4 w-4" />}
           tone="danger"
         />
@@ -1076,7 +1082,7 @@ export default function ReportsPage() {
           description={
             canViewMail
               ? `${recentMailSuccess} enviados / ${recentMailFailures} falhos`
-              : "Permissao necessaria"
+              : "Permissão necessária"
           }
           icon={<Mail className="h-4 w-4" />}
           tone="accent"
@@ -1087,14 +1093,14 @@ export default function ReportsPage() {
         <Card tone="default" padding="lg">
           <CardHeader className="gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="space-y-1.5">
-              <CardTitle className="text-lg">Fila de geracao PDF</CardTitle>
+              <CardTitle className="text-lg">Fila de geração PDF</CardTitle>
               <CardDescription>
                 Monitoramento da fila BullMQ com status de jobs, tentativas e
                 retorno final.
               </CardDescription>
             </div>
             <Badge variant={hasRunningJobs ? "warning" : "success"}>
-              {hasRunningJobs ? "Monitorando jobs" : "Fila estavel"}
+              {hasRunningJobs ? "Monitorando jobs" : "Fila estável"}
             </Badge>
           </CardHeader>
 
@@ -1130,7 +1136,7 @@ export default function ReportsPage() {
                       <p className="text-sm font-semibold text-[var(--color-text)]">
                         {job.reportType === "monthly" && job.month && job.year
                           ? `Relatório mensal ${String(job.month).padStart(2, "0")}/${job.year}`
-                          : job.name || "Geracao PDF"}
+                          : job.name || "Geração PDF"}
                       </p>
                     </div>
 
@@ -1267,7 +1273,7 @@ export default function ReportsPage() {
             ) : (
               <>
                 <p className="text-xs text-[var(--color-text-secondary)]">
-                  {mailLogsTotal} registro(s) encontrados. Exibindo os mais
+                  {formatCountLabel(mailLogsTotal, "registro encontrado", "registros encontrados")}. Exibindo os mais
                   recentes desta empresa.
                 </p>
                 {mailLogs.map((item) => (

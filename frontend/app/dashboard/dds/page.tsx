@@ -79,6 +79,7 @@ import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { ResponsiveDataList } from "@/components/ui/responsive-data-list";
 import { getDdsActionPolicy } from "../components/documentActionPolicy";
 import { useSingleFlightGuard } from "@/hooks/useSingleFlightGuard";
+import { formatCountLabel } from "@/lib/count-label";
 const SendMailModal = dynamic(
   () =>
     import("@/components/SendMailModal").then((module) => module.SendMailModal),
@@ -347,7 +348,7 @@ export default function DdsPage() {
     } catch (error) {
       if (seq !== ddsRequestSeqRef.current) return;
       logger.error("Erro ao carregar DDS:", error);
-      setLoadError("Nao foi possivel carregar a lista de DDS.");
+      setLoadError("Não foi possível carregar a lista de DDS.");
       toast.error("Erro ao carregar lista de DDS.");
     } finally {
       if (seq !== ddsRequestSeqRef.current) return;
@@ -1905,7 +1906,7 @@ useEffect(() => {
               {refetching && <InlineLoadingState label="" />}
             </div>
             <CardDescription>
-              {total} registro(s) encontrados com filtros por tema e tipo.
+              {formatCountLabel(total, "registro encontrado", "registros encontrados")} com filtros por tema e tipo.
             </CardDescription>
           </div>
         </CardHeader>

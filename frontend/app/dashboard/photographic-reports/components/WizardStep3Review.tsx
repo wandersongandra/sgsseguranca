@@ -9,6 +9,7 @@ import type {
   PhotographicReport,
   PhotographicReportExport,
 } from '@/services/photographicReportsService';
+import { formatCountLabel } from '@/lib/count-label';
 
 interface Step3FormState {
   ai_summary: string;
@@ -108,7 +109,7 @@ export function WizardStep3Review({
               Fotos
             </p>
             <p className="font-medium text-[var(--ds-color-text-primary)] mt-0.5">
-              {report.images?.length ?? 0} foto(s)
+              {formatCountLabel(report.images?.length ?? 0, 'foto', 'fotos')}
             </p>
           </div>
         </div>

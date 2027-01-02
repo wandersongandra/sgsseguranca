@@ -3,11 +3,12 @@ import { logger } from '@/lib/logger';
 
 import {
   useCallback,
-  useDeferredValue,
   useEffect,
   useMemo,
   useState,
 } from 'react';
+import { useLatestRequest } from '@/hooks/useLatestRequest';
+import { useDebounce } from '@/hooks/useDebounce';
 import { Archive, Download, Printer, Search, Sparkles } from 'lucide-react';
 import { getISOWeek, getISOWeekYear, subWeeks } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -37,6 +38,7 @@ import { ListPageLayout } from '@/components/layout';
 import { cn } from '@/lib/utils';
 import { selectedTenantStore } from '@/lib/selectedTenantStore';
 import { safeFormatDate } from '@/lib/date/safeFormat';
+import { formatCountLabel } from '@/lib/count-label';
 
 const inputClassName =
   'w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-2.5 text-sm text-[var(--ds-color-text-primary)] motion-safe:transition-all motion-safe:duration-[var(--ds-motion-base)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]';
@@ -86,9 +88,9 @@ export default function DocumentRegistryPage() {
   const [week, setWeek] = useState(String(getISOWeek(new Date())));
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedModules, setSelectedModules] = useState<string[]>([]);
-  const deferredCompanySearchTerm = useDeferredValue(companySearchTerm);
-  const deferredYear = useDeferredValue(year);
-  const deferredWeek = useDeferredValue(week);
+  const deferredCompanySearchTerm = useDebounce(companySearchTerm);
+  const deferredYear = useDebounce(year);
+  const deferredWeek = useDebounce(week);
   const parsedYear = useMemo(
     () => parseYearFilter(deferredYear),
     [deferredYear],
@@ -98,7 +100,9 @@ export default function DocumentRegistryPage() {
     [deferredWeek],
   );
 
+  const beginCompaniesRequest = useLatestRequest();
   const loadCompanies = useCallback(async () => {
+    const isLatest = beginCompaniesRequest();
     try {
       setLoadingCompanies(true);
       const response = await companiesService.findPaginated({
@@ -106,6 +110,7 @@ export default function DocumentRegistryPage() {
         limit: 25,
         search: deferredCompanySearchTerm.trim() || undefined,
       });
+      if (!isLatest()) return;
 
       let nextCompanies = response.data;
       if (
@@ -122,19 +127,23 @@ export default function DocumentRegistryPage() {
         nextCompanies = dedupeById(nextCompanies);
       }
 
+      if (!isLatest()) return;
       setCompanies(nextCompanies);
     } catch (loadError) {
+      if (!isLatest()) return;
       logger.error(
         'Erro ao carregar empresas do registry documental:',
         loadError,
       );
       toast.error('Erro ao carregar empresas disponíveis.');
     } finally {
-      setLoadingCompanies(false);
+      if (isLatest()) setLoadingCompanies(false);
     }
-  }, [companyId, deferredCompanySearchTerm]);
+  }, [beginCompaniesRequest, companyId, deferredCompanySearchTerm]);
 
+  const beginPageDataRequest = useLatestRequest();
   const loadPageData = useCallback(async () => {
+    const isLatest = beginPageDataRequest();
     try {
       setLoading(true);
       setError(null);
@@ -144,15 +153,17 @@ export default function DocumentRegistryPage() {
         week: parsedWeek,
         modules: selectedModules.length ? selectedModules : undefined,
       });
+      if (!isLatest()) return;
       setEntries(registryData);
     } catch (loadError) {
+      if (!isLatest()) return;
       logger.error('Erro ao carregar registry documental:', loadError);
-      setError('Nao foi possivel carregar o registry documental.');
+      setError('Não foi possível carregar o registry documental.');
       toast.error('Erro ao carregar documentos consolidados.');
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [companyId, parsedWeek, parsedYear, selectedModules]);
+  }, [beginPageDataRequest, companyId, parsedWeek, parsedYear, selectedModules]);
 
   useEffect(() => {
     void loadPageData();
@@ -559,7 +570,7 @@ export default function DocumentRegistryPage() {
             <span className="ds-badge ds-badge--info">
               <Sparkles className="h-3.5 w-3.5" />
               {selectedModules.length > 0
-                ? `${selectedModules.length} módulo(s) filtrado(s)`
+                ? formatCountLabel(selectedModules.length, 'módulo filtrado', 'módulos filtrados')
                 : 'Todos os módulos'}
             </span>
             {weeklyHighlights.length > 0 ? (
@@ -576,7 +587,7 @@ export default function DocumentRegistryPage() {
 
         {!loadingBundle && (loading || filteredEntries.length > 0) ? (
           <div className="px-4 pt-2 text-sm text-[var(--ds-color-text-secondary)]">
-            {filteredEntries.length} documento(s) encontrado(s) no índice
+            {formatCountLabel(filteredEntries.length, 'documento encontrado', 'documentos encontrados')} no índice
             consolidado.
           </div>
         ) : null}

@@ -2,6 +2,7 @@
 import { logger } from '@/lib/logger';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLatestRequest } from '@/hooks/useLatestRequest';
 import Link from 'next/link';
 import { CalendarDays, Plus, Receipt, Search, WalletCards } from 'lucide-react';
 import { toast } from 'sonner';
@@ -110,7 +111,9 @@ export default function ExpensesPage() {
     ];
   }, [reports, total]);
 
+  const beginDataRequest = useLatestRequest();
   const loadData = useCallback(async () => {
+    const isLatest = beginDataRequest();
     try {
       setReportsLoading(true);
       setLoadError(null);
@@ -128,19 +131,23 @@ export default function ExpensesPage() {
         period_start: periodStartFilter || undefined,
         period_end: periodEndFilter || undefined,
       });
+      if (!isLatest()) return;
       setReports(reportsPage.data);
       setTotal(reportsPage.total);
       setLastPage(reportsPage.lastPage);
     } catch (error) {
+      if (!isLatest()) return;
       logger.error('Erro ao carregar despesas:', error);
       setLoadError('Não foi possível carregar o módulo de despesas.');
       toast.error('Erro ao carregar despesas.');
     } finally {
-      setReportsLoading(false);
+      if (isLatest()) setReportsLoading(false);
     }
-  }, [activeCompanyId, page, periodEndFilter, periodStartFilter, siteFilter, statusFilter]);
+  }, [beginDataRequest, activeCompanyId, page, periodEndFilter, periodStartFilter, siteFilter, statusFilter]);
 
+  const beginSitesRequest = useLatestRequest();
   const loadSites = useCallback(async () => {
+    const isLatest = beginSitesRequest();
     try {
       setSitesLoading(true);
       if (!activeCompanyId) {
@@ -148,19 +155,21 @@ export default function ExpensesPage() {
         return;
       }
       const sitesList = await sitesService.findAll(activeCompanyId);
+      if (!isLatest()) return;
       setSites(sitesList);
       setForm((current) => ({
         ...current,
         site_id: current.site_id || sitesList[0]?.id || '',
       }));
     } catch (error) {
+      if (!isLatest()) return;
       logger.error('Erro ao carregar obras para despesas:', error);
       toast.error('Não foi possível carregar as obras disponíveis.');
       setSites([]);
     } finally {
-      setSitesLoading(false);
+      if (isLatest()) setSitesLoading(false);
     }
-  }, [activeCompanyId]);
+  }, [beginSitesRequest, activeCompanyId]);
 
   const ensureUsersLoaded = useCallback(async () => {
     if (!activeCompanyId) {

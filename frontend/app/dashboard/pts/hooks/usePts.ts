@@ -1,7 +1,8 @@
 'use client';
 import { logger } from '@/lib/logger';
 
-import { useState, useRef, useEffect, useCallback, useDeferredValue } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
+import { useDebounce } from '@/hooks/useDebounce';
 import {
   getPtApprovalBlockedPayload,
   Pt,
@@ -33,7 +34,7 @@ import {
   evaluatePtChecklistReadiness,
   type PtChecklistReadinessSummary,
 } from '@/lib/pt-checklist-rules';
-import { formatCountLabel } from '@/lib/pt-display';
+import { formatCountLabel } from '@/lib/count-label';
 import { PT_BLOCKER_KEY_TO_FOCUS, type PtFocusTarget } from '../components/pt-approval-focus';
 import type {
   PtApprovalChecklistState,
@@ -177,7 +178,7 @@ export function usePts() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const deferredSearchTerm = useDebounce(searchTerm);
   const [statusFilter, setStatusFilter] = useState('');
   const [insights, setInsights] = useState<Insight[]>([]);
   const [page, setPage] = useState(1);
@@ -297,7 +298,7 @@ export function usePts() {
       setLastPage(pageResult.lastPage);
     } catch (error) {
       if (requestGeneration !== listRequestGenerationRef.current) return;
-      setLoadError('Nao foi possivel carregar a lista de PTs.');
+      setLoadError('Não foi possível carregar a lista de PTs.');
       handleApiError(error, 'PTs');
     } finally {
       if (requestGeneration === listRequestGenerationRef.current) {

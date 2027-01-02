@@ -7,9 +7,9 @@ import {
   useState,
   useEffect,
   useCallback,
-  useDeferredValue,
   useRef,
 } from "react";
+import { useDebounce } from "@/hooks/useDebounce";
 import { toast } from "sonner";
 import {
   rdosService,
@@ -96,6 +96,7 @@ import {
   useRdoTenantPageIsolation,
   type RdoTenantOperation,
 } from "./useRdoTenantPageIsolation";
+import { formatCountLabel } from "@/lib/count-label";
 const StoredFilesPanel = dynamic(
   () =>
     import("@/components/StoredFilesPanel").then(
@@ -328,7 +329,7 @@ useEffect(() => {
   const [filterDataInicio, setFilterDataInicio] = useState("");
   const [filterDataFim, setFilterDataFim] = useState("");
   const [search, setSearch] = useState("");
-  const deferredSearch = useDeferredValue(search);
+  const deferredSearch = useDebounce(search);
 
   // Resumo
   const [summary, setSummary] = useState({
@@ -712,7 +713,7 @@ useEffect(() => {
     }
     if (rdo.pdf_file_key) {
       toast.error(
-        "RDO com PDF final emitido esta bloqueado para edicao. Gere um novo documento para alterar o conteudo.",
+        "RDO com PDF final emitido está bloqueado para edição. Gere um novo documento para alterar o conteúdo.",
       );
       return;
     }
@@ -1017,7 +1018,7 @@ useEffect(() => {
             );
           } else {
             toast.success(
-              `${queuedUploadResult.uploadedCount} foto(s) de atividade anexada(s) com governança.`,
+              `${formatCountLabel(queuedUploadResult.uploadedCount, "foto de atividade anexada", "fotos de atividade anexadas")} com governança.`,
             );
           }
         }
@@ -1400,7 +1401,7 @@ useEffect(() => {
             "As assinaturas do RDO foram invalidadas porque o conteúdo da atividade foi alterado.",
           );
         } else {
-          toast.success("Foto(s) da atividade anexada(s) ao RDO.");
+          toast.success("Fotos da atividade anexadas ao RDO.");
         }
       } catch (error) {
         if (!isCurrent()) return;
@@ -1889,7 +1890,7 @@ useEffect(() => {
           },
         ]}
         toolbarTitle="Base de RDOs"
-        toolbarDescription={`${total} registro(s) no recorte atual com filtros por status, obra e período.`}
+        toolbarDescription={`${formatCountLabel(total, "registro", "registros")} no recorte atual com filtros por status, obra e período.`}
         toolbarContent={
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-5">
             <div className="relative">
@@ -1976,7 +1977,7 @@ useEffect(() => {
               tone="warning"
               icon={<AlertTriangle className="h-4 w-4" />}
               title="Há RDOs pendentes de envio"
-              description={`${summary.rascunho} relatório(s) ainda estão em rascunho. Feche o ciclo diário e encaminhe para aprovação.`}
+              description={`${formatCountLabel(summary.rascunho, "relatório ainda está", "relatórios ainda estão")} em rascunho. Feche o ciclo diário e encaminhe para aprovação.`}
             />
           ) : null}
 
@@ -2295,7 +2296,7 @@ useEffect(() => {
         onOpenSign={(rdo) => {
           if (rdo.pdf_file_key) {
             toast.error(
-              "RDO com PDF final emitido esta bloqueado para novas assinaturas.",
+              "RDO com PDF final emitido está bloqueado para novas assinaturas.",
             );
             return;
           }

@@ -1,7 +1,9 @@
 'use client';
 import { logger } from '@/lib/logger';
 
-import { useState, useEffect, useCallback, useDeferredValue, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useLatestRequest } from '@/hooks/useLatestRequest';
+import { useDebounce } from '@/hooks/useDebounce';
 import Link from 'next/link';
 import {
   Building2,
@@ -39,6 +41,7 @@ import {
   CatalogMobileCard,
   catalogMobileActionClassName,
 } from '../components/CatalogMobileCard';
+import { formatCountLabel } from '@/lib/count-label';
 
 const searchInputClassName =
   'w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] py-2 pl-10 pr-4 text-sm text-[var(--ds-color-text-primary)] motion-safe:transition-all motion-safe:duration-[var(--ds-motion-base)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]';
@@ -48,7 +51,7 @@ export default function EmployeesPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const deferredSearchTerm = useDebounce(searchTerm);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [lastPage, setLastPage] = useState(1);
@@ -87,7 +90,9 @@ export default function EmployeesPage() {
     setPage((current) => Math.min(lastPage, current + 1));
   }, [lastPage, setPage]);
 
+  const beginEmployeesRequest = useLatestRequest();
   const loadEmployees = useCallback(async () => {
+    const isLatest = beginEmployeesRequest();
     try {
       setLoading(true);
       setLoadError(null);
@@ -102,17 +107,19 @@ export default function EmployeesPage() {
         search: deferredSearchTerm || undefined,
         companyId: activeCompanyId,
       });
+      if (!isLatest()) return;
       setEmployees(res.data);
       setTotal(res.total);
       setLastPage(res.lastPage);
     } catch (error) {
-      logger.error('Erro ao carregar funcionarios:', error);
+      if (!isLatest()) return;
+      logger.error('Erro ao carregar funcionários:', error);
       setLoadError('Não foi possível carregar a lista de funcionários.');
       toast.error('Erro ao carregar lista de funcionários.');
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [activeCompanyId, page, deferredSearchTerm]);
+  }, [beginEmployeesRequest, activeCompanyId, page, deferredSearchTerm]);
 
   useEffect(() => {
     setPage(1);
@@ -175,7 +182,7 @@ export default function EmployeesPage() {
       setDeleteTargetId(null);
       setStepUpCode('');
     } catch (error) {
-      logger.error('Erro ao excluir funcionario:', error);
+      logger.error('Erro ao excluir funcionário:', error);
       setStepUpError(
         stepUpMethod === 'mfa'
           ? 'Código inválido ou erro na operação. Tente novamente.'
@@ -259,7 +266,7 @@ export default function EmployeesPage() {
           ]
       }
       toolbarTitle="Base de funcionários"
-      toolbarDescription={`${displayedEmployees.length} registro(s) visíveis nesta página, com administrador geral oculto da visão operacional.`}
+      toolbarDescription={`${formatCountLabel(displayedEmployees.length, 'registro visível', 'registros visíveis')} nesta página, com administrador geral oculto da visão operacional.`}
       toolbarContent={
         <div className="ds-list-search">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ds-color-text-muted)]" />
@@ -297,7 +304,7 @@ export default function EmployeesPage() {
               tone="warning"
               icon={<ShieldCheck className="h-4 w-4" />}
               title="Atenção operacional"
-              description={`Há ${summary.withoutSite} colaborador(es) sem obra/setor vinculado nesta página. Revise a alocação para evitar inconsistências em APR, PT e relatórios por obra.`}
+              description={`Há ${formatCountLabel(summary.withoutSite, 'colaborador sem obra/setor vinculado', 'colaboradores sem obra/setor vinculado')} nesta página. Revise a alocação para evitar inconsistências em APR, PT e relatórios por obra.`}
             />
           ) : null}
 

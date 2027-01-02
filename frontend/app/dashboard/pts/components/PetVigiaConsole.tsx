@@ -29,7 +29,8 @@ import {
 import { ErrorState, InlineLoadingState } from '@/components/ui/state';
 import { useAuth } from '@/context/AuthContext';
 import { Permission } from '@/lib/permissions';
-import { formatCountLabel, getPetAccessTypeLabel } from '@/lib/pt-display';
+import { getPetAccessTypeLabel } from '@/lib/pt-display';
+import { formatCountLabel } from '@/lib/count-label';
 import { cn } from '@/lib/utils';
 import {
   ptsService,

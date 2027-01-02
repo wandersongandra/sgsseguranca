@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useLatestRequest } from "@/hooks/useLatestRequest";
 import { useRouter } from "next/navigation";
 import { Calendar, FileText, Loader2, Search, Plus, ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
@@ -16,6 +17,7 @@ import {
   type PhotographicReportStatus,
 } from "@/services/photographicReportsService";
 import { safeFormatDate } from "@/lib/date/safeFormat";
+import { formatCountLabel } from "@/lib/count-label";
 
 const STATUS_OPTIONS: Array<{ value: PhotographicReportStatus | ""; label: string }> = [
   { value: "", label: "Todos os status" },
@@ -61,7 +63,9 @@ export default function PhotographicReportsPage() {
   const canView = hasPermission(Permission.CAN_VIEW_PHOTOGRAPHIC_REPORTS);
   const canCreate = hasPermission(Permission.CAN_MANAGE_PHOTOGRAPHIC_REPORTS);
 
+  const beginReportsRequest = useLatestRequest();
   const loadReports = useCallback(async () => {
+    const isLatest = beginReportsRequest();
     if (!canView) {
       setReports([]);
       setTotal(0);
@@ -78,10 +82,12 @@ export default function PhotographicReportsPage() {
         search,
         ...(status ? { status } : {}),
       });
+      if (!isLatest()) return;
       setReports(response.data);
       setTotal(response.total);
       setLastPage(response.lastPage);
     } catch (error) {
+      if (!isLatest()) return;
       toast.error(
         await extractApiErrorMessage(
           error,
@@ -89,9 +95,9 @@ export default function PhotographicReportsPage() {
         ),
       );
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [canView, page, search, status]);
+  }, [beginReportsRequest, canView, page, search, status]);
 
   useEffect(() => {
     void loadReports();
@@ -243,7 +249,7 @@ export default function PhotographicReportsPage() {
           {total > 0 ? (
             <div className="flex items-center justify-between gap-3 pt-2">
               <p className="text-sm text-[var(--color-text-secondary)]">
-                Página {page} de {lastPage} · {total} registro(s)
+                Página {page} de {lastPage} · {formatCountLabel(total, "registro", "registros")}
               </p>
               <div className="flex gap-2">
                 <Button

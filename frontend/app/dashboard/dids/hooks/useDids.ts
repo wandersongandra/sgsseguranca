@@ -1,7 +1,9 @@
 'use client';
 import { logger } from '@/lib/logger';
 
-import { useCallback, useDeferredValue, useRef, useEffect, useMemo, useState } from 'react';
+import { useCallback, useRef, useEffect, useMemo, useState } from 'react';
+import { useLatestRequest } from '@/hooks/useLatestRequest';
+import { useDebounce } from '@/hooks/useDebounce';
 import { ptBR } from 'date-fns/locale';
 import { toast } from 'sonner';
 import {
@@ -17,6 +19,7 @@ import { buildPdfFilename } from '@/lib/pdf-system/core/format';
 import { getFormErrorMessage } from '@/lib/error-handler';
 import { safeFormatDate } from '@/lib/date/safeFormat';
 import { runWithMutationLock } from '@/lib/mutation-lock';
+import { formatCountLabel } from '@/lib/count-label';
 
 type UseDidsOptions = {
   canManageDids: boolean;
@@ -28,7 +31,7 @@ const timerRef = useRef<number | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const deferredSearchTerm = useDebounce(searchTerm);
   const [statusFilter, setStatusFilter] = useState<'all' | DidStatus>('all');
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
@@ -46,7 +49,9 @@ const timerRef = useRef<number | undefined>(undefined);
     };
   } | null>(null);
 
+  const beginDidsRequest = useLatestRequest();
   const loadDids = useCallback(async () => {
+    const isLatest = beginDidsRequest();
     try {
       setLoading(true);
       setLoadError(null);
@@ -56,17 +61,19 @@ const timerRef = useRef<number | undefined>(undefined);
         search: deferredSearchTerm || undefined,
         status: statusFilter === 'all' ? undefined : statusFilter,
       });
+      if (!isLatest()) return;
       setDids(response.data);
       setTotal(response.total);
       setLastPage(response.lastPage);
     } catch (error) {
+      if (!isLatest()) return;
       setLoadError('Não foi possível carregar a lista do Início do Dia.');
       toast.error('Erro ao carregar Diálogos do Início do Dia.');
       logger.error(error);
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [deferredSearchTerm, page, statusFilter]);
+  }, [beginDidsRequest, deferredSearchTerm, page, statusFilter]);
 
   useEffect(() => {
 
@@ -345,7 +352,7 @@ useEffect(() => {
   );
 
   const formattedToolbarDescription = useMemo(
-    () => `${total} documento(s) encontrados com filtros por título e status.`,
+    () => `${formatCountLabel(total, 'documento encontrado', 'documentos encontrados')} com filtros por título e status.`,
     [total],
   );
 

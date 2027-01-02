@@ -65,12 +65,8 @@ import type {
 import {
   evaluatePtChecklistReadiness,
 } from '@/lib/pt-checklist-rules';
-import {
-  formatCountLabel,
-  getPtReadinessDisplay,
-  resolvePetLimits,
-  type PtReadinessTone,
-} from '@/lib/pt-display';
+import { getPtReadinessDisplay, resolvePetLimits, type PtReadinessTone } from '@/lib/pt-display';
+import { formatCountLabel } from '@/lib/count-label';
 import type { PtTeamRoleField } from './ResponsibleExecutorsSection';
 import {
   formatLocalDateTimeInput,

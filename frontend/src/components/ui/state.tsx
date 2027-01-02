@@ -138,7 +138,7 @@ export function InlineLoadingState({
 }
 
 export function PageLoadingState({
-  title = 'Carregando conteudo',
+  title = 'Carregando conteúdo',
   description = 'Preparando dados e componentes desta tela.',
   cards = 4,
   tableRows = 5,

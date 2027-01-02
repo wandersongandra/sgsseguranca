@@ -1,7 +1,8 @@
 'use client';
 import { logger } from "@/lib/logger";
 
-import { useState, useEffect, useCallback, useDeferredValue, useRef } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { useDebounce } from "@/hooks/useDebounce";
 import { isAxiosError } from "axios";
 import { aprsService, Apr } from "@/services/aprsService";
 import { aiService } from "@/services/aiService";
@@ -114,7 +115,7 @@ export function useAprs(options?: UseAprsOptions) {
   const [searchTerm, setSearchTerm] = useState(
     options?.initialSearchTerm || "",
   );
-  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const deferredSearchTerm = useDebounce(searchTerm);
   const [statusFilter, setStatusFilter] = useState(
     options?.initialStatusFilter || "",
   );

@@ -2,7 +2,9 @@
 import { logger } from "@/lib/logger";
 
 import dynamic from "next/dynamic";
-import { useCallback, useDeferredValue, useRef, useEffect, useState } from "react";
+import { useCallback, useRef, useEffect, useState } from "react";
+import { useLatestRequest } from "@/hooks/useLatestRequest";
+import { useDebounce } from "@/hooks/useDebounce";
 import Link from "next/link";
 import {
   Training,
@@ -62,6 +64,7 @@ import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { useAuth } from "@/context/AuthContext";
 import { Permission } from "@/lib/permissions";
 import { TrainingMobileCard } from "./TrainingMobileCard";
+import { formatCountLabel } from "@/lib/count-label";
 const SendMailModal = dynamic(
   () =>
     import("@/components/SendMailModal").then((module) => module.SendMailModal),
@@ -89,7 +92,7 @@ const timerRef = useRef<number | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
-  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const deferredSearchTerm = useDebounce(searchTerm);
   const [page, setPage] = useState(1);
   const [limit] = useState(20);
   const [total, setTotal] = useState(0);
@@ -124,22 +127,26 @@ const timerRef = useRef<number | undefined>(undefined);
     [],
   );
 
+  const beginTrainingsRequest = useLatestRequest();
   const loadTrainings = useCallback(async () => {
+    const isLatest = beginTrainingsRequest();
     setLoading(true);
     setLoadError(null);
     try {
       const paged = await trainingsService.findPaginated({ page, limit });
+      if (!isLatest()) return;
       setTrainings(paged.data);
       setTotal(paged.total);
       setLastPage(paged.lastPage);
     } catch (error) {
+      if (!isLatest()) return;
       logger.error("Erro ao carregar treinamentos:", error);
-      setLoadError("Nao foi possivel carregar o monitor de treinamentos.");
-      toast.error("Nao foi possivel carregar os treinamentos.");
+      setLoadError("Não foi possível carregar o monitor de treinamentos.");
+      toast.error("Não foi possível carregar os treinamentos.");
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [page, limit]);
+  }, [beginTrainingsRequest, page, limit]);
 
   const loadExpirySummary = useCallback(async () => {
     try {
@@ -192,14 +199,14 @@ useEffect(() => {
     try {
       const result = await trainingsService.notifyExpiry(7);
       toast.success(
-        `${result.notificationsCreated} notificacoes enviadas para ${result.trainings} treinamento(s).`,
+        `${formatCountLabel(result.notificationsCreated, "notificação enviada", "notificações enviadas")} para ${formatCountLabel(result.trainings, "treinamento", "treinamentos")}.`,
       );
       await loadTrainings();
       void loadExpirySummary();
       void loadBlockingUsers();
     } catch (error) {
       logger.error("Erro ao notificar vencimentos:", error);
-      toast.error("Nao foi possivel enviar alertas automaticos.");
+      toast.error("Não foi possível enviar alertas automáticos.");
     }
   }, [loadBlockingUsers, loadExpirySummary, loadTrainings]);
 
@@ -300,7 +307,7 @@ useEffect(() => {
     try {
       setDeleting(true);
       await trainingsService.delete(deleteTarget.id);
-      toast.success("Treinamento excluido com sucesso.");
+      toast.success("Treinamento excluído com sucesso.");
       setDeleteTarget(null);
       await loadTrainings();
       void loadExpirySummary();
@@ -326,7 +333,7 @@ useEffect(() => {
 
     if (days !== null && days < 0) return "Vencido";
     if (days !== null && days <= 30) return "Vence em breve";
-    return "Valido";
+    return "Válido";
   };
 
   const handleExportCsv = () => {
@@ -334,7 +341,7 @@ useEffect(() => {
     const header = [
       "Colaborador",
       "Treinamento",
-      "Conclusao",
+      "Conclusão",
       "Vencimento",
       "Status",
     ];
@@ -378,7 +385,7 @@ useEffect(() => {
       <ListPageLayout
         eyebrow="Validade e bloqueio"
         title="Monitor de Treinamentos"
-        description="Controle validade de NRs, bloqueios operacionais e disparo de alertas automaticos."
+        description="Controle validade de NRs, bloqueios operacionais e disparo de alertas automáticos."
         icon={<Calendar className="h-5 w-5" />}
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -428,19 +435,19 @@ useEffect(() => {
           {
             label: "Vencendo em breve",
             value: expirySummary.expiringSoon,
-            note: "Janela de acao para renovacao preventiva.",
+            note: "Janela de ação para renovação preventiva.",
             tone: "warning",
           },
           {
-            label: "Treinamentos validos",
+            label: "Treinamentos válidos",
             value: expirySummary.valid,
-            note: "Capacitacoes regulares e sem vencimento proximo.",
+            note: "Capacitações regulares e sem vencimento próximo.",
             tone: "success",
           },
             ]
         }
         toolbarTitle="Treinamentos registrados"
-        toolbarDescription={`${filteredTrainings.length} resultado(s) exibidos nesta página.`}
+        toolbarDescription={`${formatCountLabel(filteredTrainings.length, "resultado exibido", "resultados exibidos")} nesta página.`}
         toolbarContent={
           <div className="flex w-full flex-col gap-3 md:flex-row md:items-center md:justify-end">
             <div className="ds-list-search ds-list-search--wide min-w-[240px] flex-1 md:flex-none">
@@ -489,7 +496,7 @@ useEffect(() => {
               tone="danger"
               icon={<ShieldAlert className="h-4 w-4" />}
               title="Bloqueio operacional por treinamento pendente"
-              description={`${blockingUsers.length} colaborador(es) estao bloqueados para emissao de PT ate regularizacao.`}
+              description={`${formatCountLabel(blockingUsers.length, "colaborador está bloqueado", "colaboradores estão bloqueados")} para emissão de PT até regularização.`}
             />
           ) : null}
 
@@ -500,7 +507,7 @@ useEffect(() => {
                 description={
                   searchTerm
                     ? "Nenhum resultado corresponde ao filtro aplicado."
-                    : "Ainda nao existem treinamentos registrados para este tenant."
+                    : "Ainda não existem treinamentos registrados para este tenant."
                 }
                 action={
                   !searchTerm ? (
@@ -546,10 +553,10 @@ useEffect(() => {
                 <TableRow>
                   <TableHead>Colaborador</TableHead>
                   <TableHead>Treinamento / NR</TableHead>
-                  <TableHead>Conclusao</TableHead>
+                  <TableHead>Conclusão</TableHead>
                   <TableHead>Vencimento</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Acoes</TableHead>
+                  <TableHead className="text-right">Ações</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { useFormContext } from 'react-hook-form';
 import { cn } from '@/lib/utils';
 import { findPtQuestionDefinition, summarizePtChecklistSection } from '@/lib/pt-checklist-rules';
-import { formatCountLabel } from '@/lib/pt-display';
+import { formatCountLabel } from '@/lib/count-label';
 import { initialChecklists, type PtFormData } from './pt-schema-and-data';
 
 type RapidRiskChecklistAnswer = 'Sim' | 'Não' | 'Não aplicável';

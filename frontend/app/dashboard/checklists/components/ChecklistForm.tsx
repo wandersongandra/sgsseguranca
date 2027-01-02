@@ -85,6 +85,7 @@ import {
   processMobileImages,
 } from "@/lib/images/process-mobile-image";
 import { uploadSequentially } from "@/lib/images/sequential-image-upload";
+import { formatCountLabel } from "@/lib/count-label";
 
 const SignatureModal = dynamic(
   () => import("./SignatureModal").then((module) => module.SignatureModal),
@@ -1776,7 +1777,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
     const processedFiles = imageBatch.processed.map((entry) => entry.file);
     if (imageBatch.rejected.length) {
       toast.warning(
-        `${imageBatch.rejected.length} foto(s) rejeitada(s): ${imageBatch.rejected[0]?.message}`,
+        `${formatCountLabel(imageBatch.rejected.length, "foto rejeitada", "fotos rejeitadas")}: ${imageBatch.rejected[0]?.message}`,
       );
     }
     if (!processedFiles.length) {
@@ -1824,7 +1825,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
     }
 
     if (uploaded.length) {
-      toast.success(`${uploaded.length} foto(s) do item enviada(s) para o armazenamento governado.`);
+      toast.success(`${formatCountLabel(uploaded.length, "foto do item enviada", "fotos do item enviadas")} para o armazenamento governado.`);
     }
     if (uploaded.length !== processedFiles.length) {
       toast.warning("Falha parcial no envio: as fotos com erro podem ser selecionadas novamente.");

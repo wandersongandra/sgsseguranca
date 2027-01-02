@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { MetricCard } from "@/components/ui/metric-card";
 import type { AprFormData } from "./aprForm.schema";
 import { useAprCalculations } from "./useAprCalculations";
+import { formatCountLabel } from "@/lib/count-label";
 
 export type AprExecutiveSummaryVariant = "panel" | "badges" | "breakdown";
 
@@ -112,12 +113,12 @@ export function AprExecutiveSummary({
               Distribuição de riscos
             </p>
             <p className="mt-1 text-sm font-semibold text-[var(--ds-color-text-primary)]">
-              {riskSummary.total} linha(s) na matriz
+              {formatCountLabel(riskSummary.total, "linha", "linhas")} na matriz
             </p>
           </div>
           <div className="inline-flex items-center gap-2 rounded-full border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-1.5 text-xs font-semibold text-[var(--ds-color-text-secondary)]">
             <ShieldCheck className="h-3.5 w-3.5" />
-            {riskSummary.prontas} linha(s) pronta(s)
+            {formatCountLabel(riskSummary.prontas, "linha pronta", "linhas prontas")}
           </div>
         </div>
         <div className="mt-4 grid grid-cols-2 gap-2 lg:grid-cols-7">
@@ -199,11 +200,11 @@ export function AprExecutiveSummary({
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex items-center gap-2 rounded-full border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-1.5 text-xs font-semibold text-[var(--ds-color-text-secondary)]">
             <Info className="h-3.5 w-3.5" />
-            {riskSummary.total} linha(s)
+            {formatCountLabel(riskSummary.total, "linha", "linhas")}
           </div>
           <div className="inline-flex items-center gap-2 rounded-full border border-[var(--apr-ready-border)] bg-[var(--apr-ready-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--apr-ready-fg)]">
             <ShieldCheck className="h-3.5 w-3.5" />
-            {riskSummary.prontas} pronta(s)
+            {formatCountLabel(riskSummary.prontas, "pronta", "prontas")}
           </div>
           {showCompactToggle ? (
             <button
@@ -228,19 +229,19 @@ export function AprExecutiveSummary({
           {riskSummary.critico > 0 && (
             <div className="flex items-start gap-2 rounded-[var(--ds-radius-md)] border border-[var(--ds-color-danger-border)] bg-[color:var(--ds-color-danger-subtle)] px-3 py-2.5 text-xs font-semibold text-[var(--color-danger)]">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              {riskSummary.critico} risco(s) crítico(s) exigem ação imediata.
+              {formatCountLabel(riskSummary.critico, "risco crítico exige", "riscos críticos exigem")} ação imediata.
             </div>
           )}
           {riskSummary.incompletas > 0 && (
             <div className="flex items-start gap-2 rounded-[var(--ds-radius-md)] border border-[var(--apr-incomplete-border)] bg-[var(--apr-incomplete-subtle)] px-3 py-2.5 text-xs font-semibold text-[var(--apr-incomplete-fg)]">
               <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              {riskSummary.incompletas} linha(s) ainda sem matriz completa.
+              {formatCountLabel(riskSummary.incompletas, "linha", "linhas")} ainda sem matriz completa.
             </div>
           )}
           {riskSummary.semMedidasPreventivas > 0 && (
             <div className="flex items-start gap-2 rounded-[var(--ds-radius-md)] border border-[var(--ds-color-info-border)] bg-[color:var(--ds-color-info-subtle)] px-3 py-2.5 text-xs font-semibold text-[var(--color-info)]">
               <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              {riskSummary.semMedidasPreventivas} linha(s) sem medida preventiva descrita.
+              {formatCountLabel(riskSummary.semMedidasPreventivas, "linha", "linhas")} sem medida preventiva descrita.
             </div>
           )}
         </div>

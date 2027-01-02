@@ -45,6 +45,7 @@ import { safeFormatDate } from '@/lib/date/safeFormat';
 import { getDidTurnoLabel } from './didMeta';
 import { useDids } from './hooks/useDids';
 import { getGovernedDocumentActionPolicy } from '../components/documentActionPolicy';
+import { formatCountLabel } from '@/lib/count-label';
 
 const SendMailModal = dynamic(
   () => import('@/components/SendMailModal').then((module) => module.SendMailModal),
@@ -132,7 +133,7 @@ export default function DidsPage() {
         {
           label: 'Total',
           value: summary.total,
-          note: `${total} registro(s) no resultado atual`,
+          note: `${formatCountLabel(total, 'registro', 'registros')} no resultado atual`,
           tone: 'primary',
         },
         {
@@ -388,8 +389,8 @@ export default function DidsPage() {
                               : did.status === 'rascunho'
                                 ? 'Mova para Alinhado antes de emitir o PDF final'
                                 : did.status === 'arquivado'
-                                  ? 'Somente usuarios com gestao podem emitir o PDF final arquivado'
-                                  : 'Somente usuarios com gestao podem emitir o PDF final'
+                                  ? 'Somente usuários com gestão podem emitir o PDF final arquivado'
+                                  : 'Somente usuários com gestão podem emitir o PDF final'
                         }
                         onClick={() => void handleOpenGovernedPdf(did)}
                         disabled={!actions.canOpenOrEmitFinalPdf}

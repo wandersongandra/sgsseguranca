@@ -62,7 +62,7 @@ const fieldActionCards = [
     description: 'Abertura rápida da APR com rascunho local e contexto operacional.',
     href: '/dashboard/aprs/new?field=1',
     icon: FileText,
-    badge: 'aprovacao guiada',
+    badge: 'aprovação guiada',
   },
   {
     title: 'PT em campo',

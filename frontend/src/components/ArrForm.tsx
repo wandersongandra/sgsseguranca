@@ -59,6 +59,7 @@ import {
   mergeSelectedRemovedOption,
   useRhfSelectReconciliation,
 } from '@/lib/removedCatalogOptions';
+import { formatCountLabel } from '@/lib/count-label';
 
 const SendMailModal = dynamic(
   () => import('@/components/SendMailModal').then((module) => module.SendMailModal),
@@ -426,7 +427,7 @@ export function ArrForm({ id }: ArrFormProps) {
         toast.error(
           getFormErrorMessage(error, {
             fallback:
-              'Nao foi possivel carregar os dados da Análise de Risco Rápida.',
+              'Não foi possível carregar os dados da Análise de Risco Rápida.',
           }),
         );
       } finally {
@@ -570,7 +571,7 @@ export function ArrForm({ id }: ArrFormProps) {
       toast.error(
         getFormErrorMessage(error, {
           fallback:
-            'Nao foi possivel salvar a Análise de Risco Rápida.',
+            'Não foi possível salvar a Análise de Risco Rápida.',
         }),
       );
     } finally {
@@ -593,7 +594,7 @@ export function ArrForm({ id }: ArrFormProps) {
               Acesso indisponível para ARR
             </p>
             <p className="text-sm text-[var(--ds-color-text-secondary)]">
-              Voce nao tem permissao para criar ou editar Análises de Risco Rápida.
+              Você não tem permissão para criar ou editar Análises de Risco Rápida.
             </p>
           </div>
         </div>
@@ -749,7 +750,7 @@ export function ArrForm({ id }: ArrFormProps) {
                   : 'Turno pendente'}
               </StatusPill>
               <StatusPill tone="success">
-                {selectedParticipantIds.length} participante(s)
+                {formatCountLabel(selectedParticipantIds.length, 'participante', 'participantes')}
               </StatusPill>
             </div>
           </>
@@ -1102,7 +1103,7 @@ export function ArrForm({ id }: ArrFormProps) {
             description="Selecione quem participou da análise rápida em campo."
             icon={<Users className="h-4 w-4" />}
             badge="Etapa 3"
-            actions={<StatusPill tone="info">{selectedParticipantIds.length} selecionado(s)</StatusPill>}
+            actions={<StatusPill tone="info">{formatCountLabel(selectedParticipantIds.length, 'selecionado', 'selecionados')}</StatusPill>}
             className="border-l-4 border-l-[var(--ds-color-action-primary)]"
           >
             {!selectedCompanyId ? (

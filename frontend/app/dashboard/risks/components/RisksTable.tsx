@@ -35,7 +35,7 @@ export const RisksTable = React.memo(({
       <div className="p-6">
         <EmptyState
           title="Nenhum risco encontrado"
-          description="Nao ha riscos visiveis no recorte atual. Ajuste a busca ou cadastre um novo risco para iniciar o monitoramento."
+          description="Não há riscos visíveis no recorte atual. Ajuste a busca ou cadastre um novo risco para iniciar o monitoramento."
           compact
         />
       </div>

@@ -32,7 +32,7 @@ describe('DidFormSections', () => {
     expect(
       screen.getByText(/já possui PDF final governado/i),
     ).toBeInTheDocument();
-    expect(screen.getByText('3 participante(s)')).toBeInTheDocument();
+    expect(screen.getByText('3 participantes')).toBeInTheDocument();
     expect(screen.getByText('Conteúdo interno')).toBeInTheDocument();
     expect(screen.getByText('Rodapé do formulário')).toBeInTheDocument();
   });
@@ -96,7 +96,7 @@ describe('DidFormSections', () => {
       />,
     );
 
-    expect(screen.getByText('0 selecionado(s)')).toBeInTheDocument();
+    expect(screen.getByText('0 selecionados')).toBeInTheDocument();
 
     fireEvent.click(
       screen.getByRole('button', {
@@ -115,7 +115,7 @@ describe('DidFormSections', () => {
       />,
     );
 
-    expect(screen.getByText('1 selecionado(s)')).toBeInTheDocument();
+    expect(screen.getByText('1 selecionado')).toBeInTheDocument();
     expect(
       screen.getByText('Participante incluído na equipe deste DID'),
     ).toBeInTheDocument();

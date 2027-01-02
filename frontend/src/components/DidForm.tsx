@@ -275,7 +275,7 @@ export function DidForm({ id }: DidFormProps) {
         toast.error(
           getFormErrorMessage(error, {
             fallback:
-              'Nao foi possivel carregar os dados do Diálogo do Início do Dia.',
+              'Não foi possível carregar os dados do Diálogo do Início do Dia.',
           }),
         );
       } finally {
@@ -344,12 +344,12 @@ export function DidForm({ id }: DidFormProps) {
       toast.error(
         getFormErrorMessage(error, {
           badRequest:
-            'Nao foi possivel salvar o documento. Revise os campos obrigatorios.',
+            'Não foi possível salvar o documento. Revise os campos obrigatórios.',
           forbidden:
-            'Voce nao tem permissao para salvar o Diálogo do Início do Dia.',
-          notFound: 'Registro nao encontrado.',
+            'Você não tem permissão para salvar o Diálogo do Início do Dia.',
+          notFound: 'Registro não encontrado.',
           fallback:
-            'Nao foi possivel salvar o Diálogo do Início do Dia.',
+            'Não foi possível salvar o Diálogo do Início do Dia.',
         }),
       );
     } finally {
@@ -365,7 +365,7 @@ export function DidForm({ id }: DidFormProps) {
       >
         <p className="font-semibold">Acesso bloqueado</p>
         <p className="mt-1 text-[color:var(--ds-color-danger)]/90">
-          Voce nao tem permissao para criar ou editar Dialogos do Inicio do Dia.
+          Você não tem permissão para criar ou editar Diálogos do Início do Dia.
         </p>
       </div>
     );

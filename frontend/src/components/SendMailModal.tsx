@@ -132,7 +132,7 @@ function SendMailModalComponent({
               <span className="font-semibold text-[var(--ds-color-text-primary)]">
                 {documentName}
               </span>{' '}
-              será enviado para o(s) destinatário(s) abaixo como anexo PDF.
+              será enviado para os destinatários abaixo como anexo PDF.
             </p>
             <div
               className={`mt-4 rounded-[var(--ds-radius-md)] border px-3 py-2 text-xs ${
@@ -146,7 +146,7 @@ function SendMailModalComponent({
                 : 'Envio local/degradado: o PDF anexado foi gerado localmente e não substitui a emissão final governada.'}
             </div>
             <label htmlFor="send-mail-email" className="mb-2 mt-4 block">
-              E-mail(s) de Destino
+              E-mails de destino
             </label>
             <Input
               id="send-mail-email"

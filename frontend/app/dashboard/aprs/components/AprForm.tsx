@@ -57,6 +57,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { aiService } from "@/services/aiService";
 import { isAiEnabled } from "@/lib/featureFlags";
+import { formatCountLabel } from "@/lib/count-label";
 import { logger } from "@/lib/logger";
 import { signaturesService } from "@/services/signaturesService";
 import { useFormSubmit } from "@/hooks/useFormSubmit";
@@ -1278,7 +1279,7 @@ export function AprForm({ id }: AprFormProps) {
       }
 
       toast.success(
-        `${preview.importedRows} linha(s) da planilha aplicadas ao formulário.`,
+        `${formatCountLabel(preview.importedRows, "linha da planilha aplicada", "linhas da planilha aplicadas")} ao formulário.`,
       );
     },
     [
@@ -1321,7 +1322,7 @@ export function AprForm({ id }: AprFormProps) {
         }
 
         toast.success(
-          `Preview da planilha concluído: ${preview.importedRows} linha(s) pronta(s) para revisão.`,
+          `Preview da planilha concluído: ${formatCountLabel(preview.importedRows, "linha pronta", "linhas prontas")} para revisão.`,
         );
       } catch (error) {
         logger.error("Erro ao importar planilha APR:", error);
@@ -1439,7 +1440,7 @@ export function AprForm({ id }: AprFormProps) {
 
     if (appliedCount > 0) {
       toast.success(
-        `${appliedCount} sugestão(ões) da SOPHIE aplicadas na APR.`,
+        `${formatCountLabel(appliedCount, "sugestão da SOPHIE aplicada", "sugestões da SOPHIE aplicadas")} na APR.`,
       );
     } else {
       toast.info("As sugestões da SOPHIE já foram refletidas na APR.");
@@ -1509,7 +1510,7 @@ export function AprForm({ id }: AprFormProps) {
     replaceRisk(nextRows);
     clearErrors("itens_risco");
     toast.success(
-      `${uniqueTemplateRows.length} linha(s) do template ${selectedActivityTemplate.label} aplicadas à APR.`,
+      `${formatCountLabel(uniqueTemplateRows.length, "linha aplicada", "linhas aplicadas")} à APR, do template ${selectedActivityTemplate.label}.`,
     );
   }, [
     clearErrors,
@@ -3452,10 +3453,10 @@ export function AprForm({ id }: AprFormProps) {
                   />
                   <DocumentSignatureCard
                     title="Supervisor de campo"
-                    name={`${selectedParticipantIds.length} participante(s)`}
+                    name={formatCountLabel(selectedParticipantIds.length, "participante", "participantes")}
                     detail={
                       selectedParticipantIds.length > 0
-                        ? `${completedSignatures} assinatura(s) registradas`
+                        ? formatCountLabel(completedSignatures, "assinatura registrada", "assinaturas registradas")
                         : "Defina participantes"
                     }
                     state={
@@ -3894,7 +3895,7 @@ export function AprForm({ id }: AprFormProps) {
                         Participantes no fluxo
                       </p>
                       <span className="text-[11px] font-semibold text-[var(--ds-color-text-secondary)]">
-                        {selectedParticipantIds.length} selecionado(s)
+                        {formatCountLabel(selectedParticipantIds.length, "selecionado", "selecionados")}
                       </span>
                     </div>
                     <div className="mt-2 space-y-1.5">
@@ -3930,7 +3931,7 @@ export function AprForm({ id }: AprFormProps) {
                         })}
                       {selectedParticipantIds.length > 4 ? (
                         <p className="pt-1 text-[11px] font-medium text-[var(--ds-color-text-secondary)]">
-                          +{selectedParticipantIds.length - 4} participante(s)
+                          +{formatCountLabel(selectedParticipantIds.length - 4, "participante", "participantes")}
                           no fluxo.
                         </p>
                       ) : null}
@@ -5030,7 +5031,7 @@ export function AprForm({ id }: AprFormProps) {
                               {excelPreview.fileName}
                             </h3>
                             <p className="mt-1 text-sm text-[var(--ds-color-text-secondary)]">
-                              {excelPreview.importedRows} linha(s) pronta(s) ·{" "}
+                              {formatCountLabel(excelPreview.importedRows, "linha pronta", "linhas prontas")} ·{" "}
                               {excelPreview.ignoredRows} ignorada(s)
                             </p>
                           </div>
@@ -5078,7 +5079,7 @@ export function AprForm({ id }: AprFormProps) {
                         <div className="flex flex-wrap items-center gap-2">
                           <div className="inline-flex items-center gap-2 rounded-full border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-1.5 text-xs font-semibold text-[var(--ds-color-text-secondary)]">
                             <ClipboardList className="h-3.5 w-3.5" />
-                            {totalRiskLines} linha(s) em edição
+                            {formatCountLabel(totalRiskLines, "linha", "linhas")} em edição
                           </div>
                           <div className="inline-flex items-center gap-2 rounded-full border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-1.5 text-xs font-semibold text-[var(--ds-color-text-secondary)]">
                             Revisão {currentApr?.versao || 1}
@@ -5317,7 +5318,7 @@ export function AprForm({ id }: AprFormProps) {
                       </p>
                       <p className="mt-2 text-sm font-semibold text-[var(--ds-color-text-primary)]">
                         {totalRiskLines > 0
-                          ? `${materiallyCompleteRiskCount}/${totalRiskLines} linha(s) materialmente completas`
+                          ? `${materiallyCompleteRiskCount}/${formatCountLabel(totalRiskLines, "linha materialmente completa", "linhas materialmente completas")}`
                           : "Nenhuma linha cadastrada"}
                       </p>
                     </div>
@@ -5326,8 +5327,8 @@ export function AprForm({ id }: AprFormProps) {
                         Participantes
                       </p>
                       <p className="mt-2 text-sm font-semibold text-[var(--ds-color-text-primary)]">
-                        {selectedParticipantIds.length} selecionado(s) ·{" "}
-                        {completedSignatures} assinatura(s)
+                        {formatCountLabel(selectedParticipantIds.length, "selecionado", "selecionados")} ·{" "}
+                        {formatCountLabel(completedSignatures, "assinatura", "assinaturas")}
                       </p>
                       {selectedParticipantIds.length > 0 && (
                         <button
