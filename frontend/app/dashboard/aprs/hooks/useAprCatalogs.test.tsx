@@ -55,9 +55,9 @@ jest.mock('@/services/machinesService', () => ({
 jest.mock('@/services/sitesService', () => ({
   sitesService: { findAll: jest.fn().mockResolvedValue([]) },
 }));
-const findAllUsersMock = jest.fn().mockResolvedValue([]);
+const listPeopleMock = jest.fn().mockResolvedValue([]);
 jest.mock('@/services/usersService', () => ({
-  usersService: { findAll: (...args: unknown[]) => findAllUsersMock(...args) },
+  usersService: { listOptions: (...args: unknown[]) => listPeopleMock(...args) },
 }));
 
 import { useAprCatalogs } from './useAprCatalogs';
@@ -216,7 +216,7 @@ describe('useAprCatalogs', () => {
       // opcional), o campo Elaborador ficava vazio mesmo com a obra certa
       // já definida no formulário.
       currentSiteStoreValue = null; // nenhuma "obra ativa" selecionada no dashboard
-      findAllUsersMock.mockResolvedValueOnce([{ id: 'user-1', nome: 'Fulano' }]);
+      listPeopleMock.mockResolvedValueOnce([{ id: 'user-1', nome: 'Fulano' }]);
 
       const options = {
         ...baseOptions(),
@@ -227,7 +227,7 @@ describe('useAprCatalogs', () => {
       renderHook(() => useAprCatalogs(options));
 
       await waitFor(() =>
-        expect(findAllUsersMock).toHaveBeenCalledWith(COMPANY_ID, SITE_ID),
+        expect(listPeopleMock).toHaveBeenCalledWith(COMPANY_ID, SITE_ID),
       );
       await waitFor(() =>
         expect(options.setUsers).toHaveBeenCalledWith([
@@ -238,7 +238,7 @@ describe('useAprCatalogs', () => {
 
     it('cai para o siteStore global quando o formulário ainda não tem site_id (ex.: edição carregando)', async () => {
       currentSiteStoreValue = { siteId: SITE_ID };
-      findAllUsersMock.mockResolvedValueOnce([]);
+      listPeopleMock.mockResolvedValueOnce([]);
       const options = {
         ...baseOptions(),
         selectedCompanyId: COMPANY_ID,
@@ -248,7 +248,7 @@ describe('useAprCatalogs', () => {
       renderHook(() => useAprCatalogs(options));
 
       await waitFor(() =>
-        expect(findAllUsersMock).toHaveBeenCalledWith(COMPANY_ID, SITE_ID),
+        expect(listPeopleMock).toHaveBeenCalledWith(COMPANY_ID, SITE_ID),
       );
     });
 

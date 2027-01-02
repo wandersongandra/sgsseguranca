@@ -131,7 +131,7 @@ export const trainingsService = {
       {
         params: {
           page: opts?.page ?? 1,
-          limit: opts?.limit ?? 20,
+          ...(opts?.limit ? { limit: opts.limit } : {}),
           ...(opts?.search ? { search: opts.search } : {}),
         },
         ...(opts?.companyId ? { headers: { 'x-company-id': opts.companyId } } : {}),
@@ -170,11 +170,12 @@ export const trainingsService = {
     search?: string,
   ): Promise<TrainingLookupUser[]> => {
     return fetchAllPages({
-      fetchPage: (page, limit) =>
-        trainingsService.findLookupUsers({ page, limit, search, companyId }),
-      limit: 100,
+      // Sem busca, o servidor devolve 1.000 por página; com busca, 100.
+      fetchPage: (page) =>
+        trainingsService.findLookupUsers({ page, search, companyId }),
+      limit: search ? 100 : 1000,
       maxPages: 50,
-      cacheKey: `GET:/trainings/lookups/users?page=*&limit=100&company_id=${
+      cacheKey: `GET:/trainings/lookups/users?page=*&company_id=${
         companyId || 'all'
       }&search=${search || 'all'}`,
     });

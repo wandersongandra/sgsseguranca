@@ -13,12 +13,12 @@ import {
   PtPreApprovalHistoryEntry,
   PtPreApprovalChecklistPayload,
 } from '@/services/ptsService';
-import type { User } from '@/services/usersService';
+import type { PersonOption } from '@/services/usersService';
 import { safeFormatDate } from '@/lib/date/safeFormat';
 
 type PtPreApprovalHistoryPanelProps = {
   entries: PtPreApprovalHistoryEntry[];
-  users: User[];
+  users: PersonOption[];
   loading?: boolean;
 };
 

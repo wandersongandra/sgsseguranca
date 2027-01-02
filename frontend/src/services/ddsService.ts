@@ -364,7 +364,7 @@ export const ddsService = {
     const response = await api.get<PaginatedResponse<DdsPerson>>('/dds/people', {
       params: {
         page: opts?.page ?? 1,
-        limit: opts?.limit ?? 20,
+        ...(opts?.limit ? { limit: opts.limit } : {}),
         ...(opts?.siteId ? { site_id: opts.siteId } : {}),
       },
       headers: opts?.companyId ? { 'x-company-id': opts.companyId } : {},
@@ -374,17 +374,17 @@ export const ddsService = {
 
   listAllPeople: async (opts?: { companyId?: string; siteId?: string }): Promise<DdsPerson[]> => {
     return fetchAllPages({
-      fetchPage: (page, limit) =>
+      fetchPage: (page) =>
         ddsService.listPeople({
           page,
-          limit,
           companyId: opts?.companyId,
           siteId: opts?.siteId,
         }),
-      limit: 100,
+      // O servidor devolve 1.000 por página quando `limit` não vai no pedido.
+      limit: 1000,
       maxPages: 50,
       batchSize: 3,
-      cacheKey: `GET:/dds/people?page=*&limit=100&company_id=${opts?.companyId || 'all'}&site_id=${opts?.siteId || 'all'}`,
+      cacheKey: `GET:/dds/people?page=*&company_id=${opts?.companyId || 'all'}&site_id=${opts?.siteId || 'all'}`,
     });
   },
 

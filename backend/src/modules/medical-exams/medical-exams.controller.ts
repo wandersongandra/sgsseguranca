@@ -82,11 +82,7 @@ export class MedicalExamsController {
   @Get('lookups/users')
   @Authorize('can_view_medical_exams')
   async findLookupUsers(@Query() query: CatalogQueryDto) {
-    const page = await this.usersService.findPaginated({
-      page: query.page ?? 1,
-      limit: query.limit ?? 100,
-      search: query.search || undefined,
-    });
+    const page = await this.usersService.findLookupPeople(query);
 
     return {
       ...page,

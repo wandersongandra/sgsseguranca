@@ -8,7 +8,7 @@ import {
   CorrectiveActionPriority,
   CorrectiveActionStatus,
 } from '@/services/correctiveActionsService';
-import { usersService, User } from '@/services/usersService';
+import { usersService, PersonOption } from '@/services/usersService';
 import { Plus, CheckCircle2, AlertTriangle, Clock3 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -51,11 +51,11 @@ export default function CorrectiveActionsPage() {
   );
   const usersLookupCache = useCachedFetch(
     CACHE_KEYS.correctiveActionsUsersLookup,
-    usersService.findPaginated,
+    usersService.listOptions,
     LOOKUP_CACHE_TTL_MS,
   );
   const [actions, setActions] = useState<CorrectiveAction[]>([]);
-  const [users, setUsers] = useState<User[]>([]);
+  const [users, setUsers] = useState<PersonOption[]>([]);
   const [actionsLoading, setActionsLoading] = useState(true);
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [slaOverviewLoading, setSlaOverviewLoading] = useState(true);
@@ -167,8 +167,7 @@ export default function CorrectiveActionsPage() {
   const loadUsers = useCallback(async () => {
     try {
       setUsersLoading(true);
-      const usersPage = await usersLookupCache.fetch({ page: 1, limit: 100 });
-      setUsers(usersPage.data);
+      setUsers(await usersLookupCache.fetch());
     } catch (error) {
       handleApiError(error, 'Ações corretivas');
     } finally {

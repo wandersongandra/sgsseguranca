@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import NextImage from 'next/image';
 import { auditsService } from '@/services/auditsService';
 import { sitesService, Site } from '@/services/sitesService';
-import { usersService, User } from '@/services/usersService';
+import { usersService, PersonOption } from '@/services/usersService';
 import { useForm, useFieldArray, Control, FieldValues } from 'react-hook-form';
 import type { FieldErrors } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -125,7 +125,7 @@ export function AuditForm({ id }: AuditFormProps) {
   const [sites, setSites] = useState<Site[]>([]);
   const [storedSite, setStoredSite] = useState<Site | null>(null);
   const [sitesLoadedCompanyId, setSitesLoadedCompanyId] = useState<string | null>(null);
-  const [users, setUsers] = useState<User[]>([]);
+  const [users, setUsers] = useState<PersonOption[]>([]);
   const [activeCompanyId, setActiveCompanyId] = useState(
     () => selectedTenantStore.get()?.companyId || sessionStore.get()?.companyId || '',
   );
@@ -239,7 +239,7 @@ export function AuditForm({ id }: AuditFormProps) {
         const auditPromise = id ? auditsService.findOne(id) : Promise.resolve(null);
         const [sitesData, usersData] = await Promise.all([
           sitesService.findAll(activeCompanyId),
-          usersService.findAll(activeCompanyId),
+          usersService.listOptions(activeCompanyId),
         ]);
 
         setSites(sitesData);

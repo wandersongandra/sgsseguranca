@@ -61,13 +61,7 @@ describe("applyAprImportPreview", () => {
           {
             id: "user-1",
             nome: "Maria Silva",
-            email: "maria@example.com",
-            cpf: "00000000000",
-            role: "user",
             company_id: "company-1",
-            profile_id: "profile-1",
-            created_at: "",
-            updated_at: "",
           },
         ],
       },

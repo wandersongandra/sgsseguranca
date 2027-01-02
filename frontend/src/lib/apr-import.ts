@@ -1,6 +1,6 @@
 import type { Company } from "@/services/companiesService";
 import type { Site } from "@/services/sitesService";
-import type { User } from "@/services/usersService";
+import type { PersonOption } from "@/services/usersService";
 import type {
   AprExcelImportPreview,
   AprRiskItemInput,
@@ -25,7 +25,7 @@ export type AprEditableRiskRow = {
 type AprImportLookups = {
   companies: Company[];
   sites: Site[];
-  users: User[];
+  users: PersonOption[];
   selectedCompanyId?: string;
 };
 

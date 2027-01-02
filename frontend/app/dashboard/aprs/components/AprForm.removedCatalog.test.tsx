@@ -103,7 +103,7 @@ const findCompaniesAllMock = jest.fn();
 const findCompaniesPaginatedMock = jest.fn();
 const findCompanyOneMock = jest.fn();
 const findSitesAllMock = jest.fn();
-const findUsersAllMock = jest.fn();
+const listPeopleMock = jest.fn();
 const findActivitiesAllMock = jest.fn();
 const findRisksAllMock = jest.fn();
 const findEpisAllMock = jest.fn();
@@ -144,7 +144,7 @@ jest.mock('@/services/sitesService', () => ({
 
 jest.mock('@/services/usersService', () => ({
   usersService: {
-    findAll: (...args: unknown[]) => findUsersAllMock(...args),
+    listOptions: (...args: unknown[]) => listPeopleMock(...args),
   },
 }));
 
@@ -198,7 +198,7 @@ describe('AprForm — itens removidos do catálogo', () => {
       id: COMPANY_ID,
       razao_social: 'Empresa Teste',
     });
-    findUsersAllMock.mockResolvedValue([
+    listPeopleMock.mockResolvedValue([
       { id: USER_ID, nome: 'Elaborador Teste', company_id: COMPANY_ID },
     ]);
     findSitesAllMock.mockResolvedValue([

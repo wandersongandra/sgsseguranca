@@ -183,13 +183,14 @@ export const medicalExamsService = {
     companyId?: string,
   ): Promise<MedicalExamLookupUser[]> {
     return fetchAllPages({
-      fetchPage: (page, limit) =>
-        medicalExamsService.findLookupUsers({ page, limit, search, companyId }),
-      limit: 100,
+      // Sem busca, o servidor devolve 1.000 por página; com busca, 100.
+      fetchPage: (page) =>
+        medicalExamsService.findLookupUsers({ page, search, companyId }),
+      limit: search ? 100 : 1000,
       maxPages: 50,
-      cacheKey: `GET:/medical-exams/lookups/users?page=*&limit=100&search=${
-        search || 'all'
-      }`,
+      cacheKey: `GET:/medical-exams/lookups/users?page=*&company_id=${
+        companyId || 'all'
+      }&search=${search || 'all'}`,
     });
   },
 };

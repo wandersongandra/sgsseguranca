@@ -17,7 +17,7 @@ import {
   type Machine,
 } from "@/services/machinesService";
 import { sitesService, type Site } from "@/services/sitesService";
-import { usersService, type User } from "@/services/usersService";
+import { usersService, type User, PersonOption } from "@/services/usersService";
 import { companiesService, type Company } from "@/services/companiesService";
 
 import type { AprFormData } from "../components/aprForm.schema";
@@ -41,7 +41,7 @@ interface UseAprCatalogsOptions {
   setTools: Dispatch<SetStateAction<Tool[]>>;
   setMachines: Dispatch<SetStateAction<Machine[]>>;
   setSites: Dispatch<SetStateAction<Site[]>>;
-  setUsers: Dispatch<SetStateAction<User[]>>;
+  setUsers: Dispatch<SetStateAction<PersonOption[]>>;
   setCompanies: Dispatch<SetStateAction<Company[]>>;
   companies: Pick<Company, "id">[];
   sites: Pick<Site, "id">[];
@@ -335,7 +335,7 @@ export function useAprCatalogs({
       }
 
       try {
-        const usersResult = await usersService.findAll(
+        const usersResult = await usersService.listOptions(
           activeCompanyId,
           activeSiteId,
         );

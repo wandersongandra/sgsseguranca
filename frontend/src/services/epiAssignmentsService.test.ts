@@ -67,7 +67,7 @@ describe('epiAssignmentsService', () => {
         limit: 100,
         maxPages: 50,
         cacheKey:
-          'GET:/epi-assignments/lookups/users?page=*&limit=100&search=Carlos',
+          'GET:/epi-assignments/lookups/users?page=*&search=Carlos',
       }),
     );
     expect(fetchAllPages).toHaveBeenNthCalledWith(

@@ -7,7 +7,7 @@ import {
   formatCatalogOptionLabel,
   mergeSelectedRemovedOption,
 } from "@/lib/removedCatalogOptions";
-import type { User } from "@/services/usersService";
+import type { PersonOption } from "@/services/usersService";
 import { isUserVisibleForSite } from "@/lib/site-scoped-user-visibility";
 import type {
   EquipamentoItem,
@@ -45,7 +45,7 @@ interface RdoEditorModalProps {
   sites: Site[];
   storedSite?: Site | null;
   sitesLoaded?: boolean;
-  users: User[];
+  users: PersonOption[];
   saving: boolean;
   formInputClassName: string;
   formInputSmClassName: string;
