@@ -24,6 +24,19 @@ const EXTRA: Record<string, (edited: Body, records: Records) => Body> = {
   '/dds': (edited) => ({ ...edited, confirm_signature_reset: true }),
 };
 
+/** O que cada documento aceita nascer sem ter. */
+const OPTIONAL: Record<string, string[]> = {
+  '/aprs': ['auditado_por_id'],
+  '/pts': ['apr_id', 'auditado_por_id'],
+  '/trainings': ['auditado_por_id', 'responsavel_tecnico_id'],
+  '/cats': ['worker_id'],
+  '/checklists': ['auditado_por_id'],
+  '/nonconformities': ['checklist_id'],
+  '/corrective-actions': ['responsible_user_id'],
+  '/medical-exams': ['auditado_por_id'],
+  '/service-orders': ['responsavel_id'],
+};
+
 /**
  * Trocar a obra, uma pessoa ou um vínculo respondia 200 com o valor novo, e o
  * banco continuava com o antigo. Aqui cada documento da obra 1 passa inteiro
@@ -130,17 +143,47 @@ describeFlows(
           .filter(([field]) => field in body)
           .map(([field, kind]) => [field, to[kind]]),
       );
-      const read = (document: Body) =>
-        Object.fromEntries(
-          Object.keys(expected).map((field) => [field, idOf(document, field)]),
-        );
+      const fields = Object.keys(expected);
       expect({
-        resposta: read(answered.body),
-        banco: read(saved.body),
+        resposta: readReferences(answered.body, fields),
+        banco: readReferences(saved.body, fields),
       }).toEqual({ resposta: expected, banco: expected });
     });
+
+    it.each(Object.entries(OPTIONAL))(
+      'grava em %s a referência que estava vazia',
+      async (path, fields) => {
+        await kit.resetSecurityCounters();
+        const form = documentForms[path](to);
+        const filled = Object.fromEntries(
+          fields.map((field) => [field, form[field]]),
+        );
+        const { body: created } = await kit.actors.admin.post<Body>(path, {
+          expect: 201,
+          kind: 'setup',
+          body: Object.fromEntries(
+            Object.entries(form).filter(([field]) => !fields.includes(field)),
+          ),
+        });
+        const url = `${path}/${String(created.id)}`;
+
+        const answered = await kit.actors.admin.patch<Body>(url, {
+          expect: 200,
+          body: filled,
+        });
+        const saved = await kit.actors.admin.get<Body>(url, { expect: 200 });
+
+        expect({
+          resposta: readReferences(answered.body, fields),
+          banco: readReferences(saved.body, fields),
+        }).toEqual({ resposta: filled, banco: filled });
+      },
+    );
   },
 );
+
+const readReferences = (document: Body, fields: string[]) =>
+  Object.fromEntries(fields.map((field) => [field, idOf(document, field)]));
 
 /** O id gravado: o da relação devolvida, quando há uma, ou o da coluna. */
 function idOf(document: Body, field: string): unknown {

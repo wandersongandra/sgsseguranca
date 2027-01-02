@@ -316,15 +316,19 @@ describe('DashboardPendingQueueService', () => {
       expect(item?.overdueByDays).toBeGreaterThanOrEqual(1);
     });
 
-    it('slaStatus=due_today quando dueDate e hoje', async () => {
-      const today = new Date(now);
-      today.setHours(23, 59, 0, 0);
-
+    it.each([
+      ['de manhã', '2027-01-01T12:00:00.000Z'],
+      ['às 22h40, já dia 2 em UTC', '2027-01-02T01:40:00.000Z'],
+    ])('slaStatus=due_today quando dueDate e hoje, %s', async (_hour, now) => {
+      jest.useFakeTimers({ now: new Date(now), advanceTimers: true });
       const pts = createMockRepo();
-      pts.find.mockResolvedValueOnce([makePt({ data_hora_fim: today })]);
+      pts.find.mockResolvedValueOnce([
+        makePt({ data_hora_fim: new Date('2027-01-01T23:59:00-03:00') }),
+      ]);
 
       const { service } = createService({ pts });
       const result = await service.getPendingQueue(DEFAULT_INPUT);
+      jest.useRealTimers();
 
       const item = result.items.find((i) => i.module === 'PT');
       expect(item?.slaStatus).toBe('due_today');

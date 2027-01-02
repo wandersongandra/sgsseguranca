@@ -478,6 +478,7 @@ export class CatsService {
     cat.acao_imediata = dto.acao_imediata || cat.acao_imediata;
     cat.investigated_by_id = actorId;
     cat.investigated_at = new Date();
+    dropStaleRelations(cat);
 
     return this.catsRepository.manager.transaction(async (manager) => {
       await lockAndAssertRowVersion(
@@ -518,6 +519,7 @@ export class CatsService {
     cat.causa_raiz = dto.causa_raiz || cat.causa_raiz;
     cat.closed_by_id = actorId;
     cat.closed_at = new Date();
+    dropStaleRelations(cat);
 
     return this.catsRepository.manager.transaction(async (manager) => {
       await lockAndAssertRowVersion(
