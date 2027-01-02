@@ -6,7 +6,6 @@ import { PermissionsGuard } from '../auth/permissions.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { TenantGuard } from '../../shared/guards/tenant.guard';
 import { TenantService } from '../../shared/tenant/tenant.service';
-import { FileInspectionService } from '../../shared/security/file-inspection.service';
 import { AuditsController } from './audits.controller';
 import { AuditsService } from './audits.service';
 
@@ -18,6 +17,8 @@ describe('AuditsController (http)', () => {
     findPaginated: jest.fn(),
     listStoredFiles: jest.fn(),
     getWeeklyBundle: jest.fn(),
+    generateFinalPdf: jest.fn(),
+    generateDraftPdf: jest.fn(),
   };
   const tenantService = {
     getTenantId: jest.fn(() => 'company-1'),
@@ -34,7 +35,6 @@ describe('AuditsController (http)', () => {
       providers: [
         { provide: AuditsService, useValue: auditsService },
         { provide: TenantService, useValue: tenantService },
-        { provide: FileInspectionService, useValue: { inspect: jest.fn() } },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -256,5 +256,58 @@ describe('AuditsController (http)', () => {
     await request(httpServer).get('/audits/files/list?week=99').expect(400);
 
     expect(auditsService.listStoredFiles).not.toHaveBeenCalled();
+  });
+
+  it('emite o PDF final da auditoria via POST /audits/:id/generate-final-pdf', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    const id = '11111111-1111-4111-8111-111111111111';
+    auditsService.generateFinalPdf.mockResolvedValue({
+      entityId: id,
+      hasFinalPdf: true,
+      availability: 'ready',
+      generated: true,
+    });
+
+    await request(httpServer)
+      .post(`/audits/${id}/generate-final-pdf`)
+      .expect(201);
+
+    expect(auditsService.generateFinalPdf).toHaveBeenCalledWith(
+      id,
+      'company-1',
+      undefined,
+    );
+  });
+
+  it('entrega a prévia em rascunho da auditoria com Cache-Control: no-store', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    const id = '11111111-1111-4111-8111-111111111111';
+    auditsService.generateDraftPdf.mockResolvedValue({
+      buffer: Buffer.from('%PDF-draft'),
+      filename: 'AUDITORIA_TESTE.pdf',
+    });
+
+    const response = await request(httpServer)
+      .get(`/audits/${id}/draft-pdf`)
+      .expect(200);
+
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.headers['content-type']).toContain('application/pdf');
+    expect(auditsService.generateDraftPdf).toHaveBeenCalledWith(
+      id,
+      'company-1',
+    );
+  });
+
+  it('retorna 410 Gone no upload legado POST /audits/:id/file', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    const id = '11111111-1111-4111-8111-111111111111';
+
+    const response = await request(httpServer)
+      .post(`/audits/${id}/file`)
+      .expect(410);
+
+    const body = response.body as { message?: string };
+    expect(String(body.message)).toContain('generate-final-pdf');
   });
 });

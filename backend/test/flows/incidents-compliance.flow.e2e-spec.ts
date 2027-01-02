@@ -465,7 +465,7 @@ describeFlows(
         );
       });
 
-      it('emite o PDF final da auditoria e valida no portal público', async () => {
+      it('emite o PDF final da auditoria no servidor, valida no portal público e recusa upload legado com 410', async () => {
         const { code } = await attachFinalPdfAndValidate(
           kit,
           kit.actors.admin,
@@ -473,9 +473,21 @@ describeFlows(
             base: '/audits',
             id: auditId,
             document: 'Auditoria',
+            mode: 'generate',
+            gallery: {
+              filename: 'auditoria-final-api.pdf',
+              endpoint:
+                'POST /audits/:id/generate-final-pdf → GET /audits/:id/pdf',
+            },
           },
         );
         expect(code).toMatch(/^AUD-/);
+
+        await kit.actors.admin.post(`/audits/${auditId}/file`, {
+          expect: 410,
+          kind: 'deny',
+          body: {},
+        });
       });
 
       it('nega a auditoria ao técnico, ao trabalhador e a outra empresa', async () => {

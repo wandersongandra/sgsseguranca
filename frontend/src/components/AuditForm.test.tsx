@@ -63,7 +63,6 @@ jest.mock('@/services/auditsService', () => ({
     findOne: (...args: unknown[]) => findAuditOneMock(...args),
     create: jest.fn(),
     update: jest.fn(),
-    attachFile: jest.fn(),
   },
 }));
 

@@ -253,7 +253,6 @@ describe('Document flows smoke', () => {
     const controller = new AuditsController(
       auditsService as never,
       tenantService as never,
-      fileInspectionService as never,
     );
 
     const document = await controller.findOne(DOCUMENT_ID);

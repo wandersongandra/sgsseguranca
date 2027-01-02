@@ -27,7 +27,6 @@ import { PaginationControls } from "@/components/PaginationControls";
 import Link from "next/link";
 import { ptBR } from "date-fns/locale";
 import { toast } from "sonner";
-import { base64ToPdfBlob, base64ToPdfFile } from "@/lib/pdf/pdfFile";
 import { buildPdfFilename } from "@/lib/pdf-system/core/format";
 import { fetchGovernedPdfBlob } from "@/lib/pdf/fetchGovernedPdfBlob";
 import {
@@ -90,8 +89,6 @@ const StoredFilesPanel = dynamic(
 
 const inputClassName =
   "w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-2.5 text-sm text-[var(--ds-color-text-primary)] motion-safe:transition-all motion-safe:duration-[var(--ds-motion-base)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]";
-
-const loadAuditPdfGenerator = async () => import("@/lib/pdf/auditGenerator");
 
 export default function AuditsPage() {
   const [audits, setAudits] = useState<Audit[]>([]);
@@ -171,24 +168,8 @@ useEffect(() => {
   const getGovernedPdfAccess = async (auditId: string) =>
     auditsService.getPdfAccess(auditId, activeCompanyId || undefined);
 
-  const generateAuditDraftPreview = async (audit: Audit) => {
-    const fullAudit = await auditsService.findOne(
-      audit.id,
-      activeCompanyId || undefined,
-    );
-    const { generateAuditPdf } = await loadAuditPdfGenerator();
-    const result = (await generateAuditPdf(fullAudit, {
-      save: false,
-      output: "base64",
-      draftWatermark: true,
-    }));
-
-    if (!result?.base64) {
-      throw new Error("Falha ao gerar a prévia da auditoria.");
-    }
-
-    return result.base64;
-  };
+  const generateAuditDraftPreview = async (audit: Audit) =>
+    auditsService.downloadDraftPdf(audit.id, activeCompanyId || undefined);
 
   const getAuditPdfForBrowser = async (
     audit: Audit,
@@ -210,9 +191,9 @@ useEffect(() => {
     }
 
     if (resolution.kind === "not_emitted") {
-      const preview = await generateAuditDraftPreview(audit);
+      const blob = await generateAuditDraftPreview(audit);
       return {
-        blob: base64ToPdfBlob(preview),
+        blob,
         source: "preview" as const,
       };
     }
@@ -422,29 +403,12 @@ useEffect(() => {
         return;
       }
 
-      const fullAudit = await auditsService.findOne(
+      const issuedAccess = await auditsService.generateFinalPdf(
         audit.id,
-        activeCompanyId || undefined,
-      );
-      const { generateAuditPdf } = await loadAuditPdfGenerator();
-      const finalPdf = await generateAuditPdf(fullAudit, {
-        save: false,
-        output: "base64",
-        draftWatermark: false,
-      });
-      if (!finalPdf?.base64) {
-        throw new Error("Falha ao emitir o PDF final da auditoria.");
-      }
-
-      const filename = finalPdf.filename || buildAuditFilename(fullAudit);
-      await auditsService.attachFile(
-        audit.id,
-        base64ToPdfFile(finalPdf.base64, filename),
         activeCompanyId || undefined,
       );
       await fetchAudits();
 
-      const issuedAccess = await getGovernedPdfAccess(audit.id);
       const issuedResolution = resolveAuditPdfAccess(issuedAccess, false);
       if (issuedResolution.kind !== "stored") {
         toast.error(issuedResolution.message);

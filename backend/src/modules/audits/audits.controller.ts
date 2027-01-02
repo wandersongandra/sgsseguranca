@@ -12,11 +12,10 @@ import {
   UnauthorizedException,
   ParseUUIDPipe,
   StreamableFile,
-  UseInterceptors,
-  UploadedFile,
+  Header,
+  GoneException,
 } from '@nestjs/common';
 import type { Request as ExpressRequest } from 'express';
-import { FileInterceptor } from '@nestjs/platform-express';
 import { AuditsService } from './audits.service';
 import { AuditFilesQueryDto } from './dto/audit-files-query.dto';
 import { CreateAuditDto, UpdateAuditDto } from './dto/create-audit.dto';
@@ -30,12 +29,6 @@ import { Role } from '../auth/enums/roles.enum';
 import { Authorize } from '../auth/authorize.decorator';
 import { AuditAction as ForensicAuditAction } from '../../shared/decorators/audit-action.decorator';
 import { PdfRequestTimeout } from '../../shared/decorators/pdf-request-timeout.decorator';
-import {
-  assertUploadedPdf,
-  cleanupUploadedTempFile,
-  createGovernedPdfUploadOptions,
-} from '../../shared/interceptors/file-upload.interceptor';
-import { FileInspectionService } from '../../shared/security/file-inspection.service';
 
 @Controller('audits')
 @UseGuards(JwtAuthGuard, TenantGuard, RolesGuard)
@@ -51,7 +44,6 @@ export class AuditsController {
   constructor(
     private readonly auditsService: AuditsService,
     private readonly tenantService: TenantService,
-    private readonly fileInspectionService: FileInspectionService,
   ) {}
 
   private getTenantIdOrThrow(): string {
@@ -126,34 +118,48 @@ export class AuditsController {
     );
   }
 
-  @Post(':id/file')
+  @Post(':id/generate-final-pdf')
   @Roles(Role.ADMIN_GERAL, Role.ADMIN_EMPRESA, Role.TST, Role.SUPERVISOR)
   @Authorize('can_manage_audits')
-  @UseInterceptors(FileInterceptor('file', createGovernedPdfUploadOptions()))
-  async attachFile(
+  @PdfRequestTimeout()
+  generateFinalPdf(
     @Param('id', new ParseUUIDPipe()) id: string,
-    @UploadedFile() file: Express.Multer.File | undefined,
     @Request()
     req: ExpressRequest & {
       user?: { id?: string; userId?: string; sub?: string };
     },
   ) {
-    const pdfFile = await assertUploadedPdf(
-      file,
-      undefined,
-      this.fileInspectionService,
+    return this.auditsService.generateFinalPdf(
+      id,
+      this.getTenantIdOrThrow(),
+      this.getRequestUserId(req),
     );
+  }
 
-    try {
-      return await this.auditsService.attachPdf(
-        id,
-        this.getTenantIdOrThrow(),
-        pdfFile,
-        this.getRequestUserId(req),
-      );
-    } finally {
-      await cleanupUploadedTempFile(pdfFile);
-    }
+  @Get(':id/draft-pdf')
+  @Authorize('can_view_audits')
+  @PdfRequestTimeout()
+  @Header('Cache-Control', 'no-store')
+  async getDraftPdf(
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<StreamableFile> {
+    const { buffer, filename } = await this.auditsService.generateDraftPdf(
+      id,
+      this.getTenantIdOrThrow(),
+    );
+    return new StreamableFile(buffer, {
+      disposition: `inline; filename="${filename}"`,
+      type: 'application/pdf',
+    });
+  }
+
+  @Post(':id/file')
+  @Roles(Role.ADMIN_GERAL, Role.ADMIN_EMPRESA, Role.TST, Role.SUPERVISOR)
+  @Authorize('can_manage_audits')
+  attachFile(): never {
+    throw new GoneException(
+      'O upload de PDF final da auditoria pelo navegador foi desativado. Utilize POST /audits/:id/generate-final-pdf para emitir o documento oficial no servidor.',
+    );
   }
 
   @Patch(':id')

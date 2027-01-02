@@ -157,16 +157,23 @@ export const auditsService = {
     return response.data;
   },
 
-  attachFile: async (id: string, file: File, companyId?: string) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const response = await api.post(`/audits/${id}/file`, formData, {
-      headers: {
-        'Content-Type': 'multipart/form-data',
-        ...(companyId ? { 'x-company-id': companyId } : {}),
+  generateFinalPdf: async (id: string, companyId?: string) => {
+    const response = await api.post<AuditPdfAccessResponse & { generated: boolean }>(
+      `/audits/${id}/generate-final-pdf`,
+      undefined,
+      {
+        ...(companyId ? { headers: { 'x-company-id': companyId } } : {}),
       },
-    });
+    );
     return response.data;
+  },
+
+  downloadDraftPdf: async (id: string, companyId?: string) => {
+    const response = await api.get(`/audits/${id}/draft-pdf`, {
+      responseType: 'blob',
+      ...(companyId ? { headers: { 'x-company-id': companyId } } : {}),
+    });
+    return response.data as Blob;
   },
 
   getPdfAccess: async (id: string, companyId?: string) => {

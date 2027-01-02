@@ -102,7 +102,12 @@ function documentActions(): Attempt[] {
       (r) => `/aprs/${r.apr}/risk-items/${r.riskItem}/evidence`,
       photo,
     ),
-    upload('arquivo da auditoria', (r) => `/audits/${r.audit}/file`, pdf),
+    {
+      label: 'PDF final da auditoria',
+      method: 'post',
+      path: (r) => `/audits/${r.audit}/generate-final-pdf`,
+      options: () => ({}),
+    },
     upload('anexo da CAT', (r) => `/cats/${r.cat}/file`, pdf, {
       category: 'abertura',
     }),
@@ -347,7 +352,7 @@ describeFlows('Fluxos — referência cruzada entre empresas e obras', () => {
       minimumAttempts: 60,
       withoutPermission: new Set([
         '/audits',
-        'arquivo da auditoria',
+        'PDF final da auditoria',
         'dossiê da obra',
         'dossiê da pessoa',
       ]),

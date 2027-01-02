@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildAuditDocumentCode } from '../../modules/audits/audits.service';
+import { buildAuditDocumentCode } from '../../modules/audits/audit-document-code';
 import { buildChecklistDocumentCode } from '../../modules/checklists/checklist-official-pdf';
 import { buildRegistryDocumentCode } from '../../modules/document-registry/document-registry.service';
 import { buildNonConformityDocumentCode } from '../../modules/nonconformities/utils/nonconformity-document-calendar.util';

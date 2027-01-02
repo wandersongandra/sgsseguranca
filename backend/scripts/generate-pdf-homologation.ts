@@ -132,7 +132,7 @@ const galleryTemplateMetadata: Record<
   'auditoria-template-final.pdf': {
     document: 'Auditoria · final',
     endpoint:
-      'frontend/src/lib/pdf/auditGenerator.ts (gerador de modelo; sem HTTP)',
+      'backend/src/modules/audits/audit-official-pdf.ts (gerador oficial do servidor; sem HTTP)',
   },
   'dds-template-final-assinado.pdf': {
     document: 'DDS · final assinado',
@@ -222,7 +222,7 @@ const galleryTemplateMetadata: Record<
   'auditoria-template-rascunho.pdf': {
     document: 'Auditoria · rascunho',
     endpoint:
-      'frontend/src/lib/pdf/auditGenerator.ts (gerador de modelo; rascunho sem HTTP)',
+      'backend/src/modules/audits/audit-official-pdf.ts (gerador oficial do servidor; rascunho sem HTTP)',
   },
   'cat-template-rascunho.pdf': {
     document: 'CAT · rascunho',
@@ -437,7 +437,8 @@ async function main() {
     { generateAprPdf },
     { generateOfficialPtPdf, buildPtDocumentCode },
     { generateOfficialChecklistPdf, buildChecklistDocumentCode },
-    { generateAuditPdf },
+    { generateOfficialAuditPdf },
+    { buildAuditDocumentCode },
     { generateOfficialDdsPdf, buildDdsDocumentCode },
     { generateTrainingPdf },
     { generateOfficialRdoPdf, buildRdoDocumentCode },
@@ -455,7 +456,8 @@ async function main() {
     import('../../frontend/src/lib/pdf/aprGenerator'),
     import('../src/modules/pts/pt-official-pdf'),
     import('../src/modules/checklists/checklist-official-pdf'),
-    import('../../frontend/src/lib/pdf/auditGenerator'),
+    import('../src/modules/audits/audit-official-pdf'),
+    import('../src/modules/audits/audit-document-code'),
     import('../src/modules/dds/dds-official-pdf'),
     import('../../frontend/src/lib/pdf/trainingGenerator'),
     import('../src/modules/rdos/rdo-official-pdf'),
@@ -2387,12 +2389,44 @@ async function main() {
     }),
   );
 
-  // --- Auditoria (gerador real) ---
+  // --- Auditoria (gerador oficial do servidor com validation-context como na tela) ---
+  const generateAuditPdf = async (
+    auditSource: any,
+    options?: { draftWatermark?: boolean },
+  ) => {
+    const isDraft = options?.draftWatermark === true;
+    let code =
+      auditSource.document_code ||
+      buildAuditDocumentCode(auditSource.id, auditSource.data_auditoria);
+    let validationUrl = '';
+    if (!isDraft && auditSource?.id) {
+      try {
+        const response = await api.get<{
+          documentCode?: string | null;
+          token?: string | null;
+        }>(`/audits/${auditSource.id}/validation-context`);
+        if (response.data?.documentCode) {
+          code = response.data.documentCode;
+        }
+        validationUrl = buildValidationUrl(code, response.data?.token ?? null);
+      } catch {
+        validationUrl = buildValidationUrl(code, null);
+      }
+    }
+    const logoDataUrl = await resolveCompanyLogoDataUrl(auditSource.company);
+    const { buffer } = await generateOfficialAuditPdf(auditSource, {
+      code,
+      validationUrl,
+      isDraft,
+      logoDataUrl,
+      generatedAt: FROZEN_CLOCK_ISO,
+    });
+    return buffer.toString('base64');
+  };
+
   currentDocument = 'auditoria-template-final.pdf';
   await emitFromGenerator('auditoria-template-final.pdf', () =>
     generateAuditPdf(audit as any, {
-      save: false,
-      output: 'base64',
       draftWatermark: false,
     }),
   );
@@ -2763,8 +2797,6 @@ async function main() {
   currentDocument = 'auditoria-template-rascunho.pdf';
   await emitFromGenerator('auditoria-template-rascunho.pdf', () =>
     generateAuditPdf(audit as any, {
-      save: false,
-      output: 'base64',
       draftWatermark: true,
     }),
   );

@@ -501,7 +501,9 @@ Observacao:
 |-- GET    /audits/files/weekly-bundle
 |-- GET    /audits/:id
 |-- GET    /audits/:id/pdf
-|-- POST   /audits/:id/file
+|-- GET    /audits/:id/draft-pdf
+|-- POST   /audits/:id/generate-final-pdf
+|-- POST   /audits/:id/file (410 Gone — usar generate-final-pdf)
 |-- PATCH  /audits/:id
 `-- DELETE /audits/:id
 
