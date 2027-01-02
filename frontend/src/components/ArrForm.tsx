@@ -168,6 +168,7 @@ export function ArrForm({ id }: ArrFormProps) {
     watch,
     setValue,
     getValues,
+    subscribe,
     formState: { errors, isSubmitting },
   } = useForm<ArrFormData>({
     resolver: zodResolver(arrSchema),
@@ -202,14 +203,11 @@ export function ArrForm({ id }: ArrFormProps) {
   const selectedTitle = watch('titulo');
   const selectedMainActivity = watch('atividade_principal');
 
-  const currentValues = watch();
   const { hasDraft, restoreDraft, discardDraft, clearDraft } =
     useFormAutosave<ArrFormData>({
       formId: id ? `edit-${id}` : 'new-arr',
-      currentValues,
-      onRestore: (draft) => {
-        reset(draft);
-      },
+      form: { subscribe, getValues },
+      onRestore: reset,
     });
   const selectedRiskLevel = watch('nivel_risco');
   const selectedProbability = watch('probabilidade');

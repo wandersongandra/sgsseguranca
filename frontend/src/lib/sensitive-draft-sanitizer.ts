@@ -4,12 +4,23 @@
  * `contato_emergencia` e `reason`, que só contêm "rg" ou "aso".
  */
 const SENSITIVE_DRAFT_KEY_PATTERN =
-  /(?:^|_)(?:authorization|headers?|cookies?|csrf|cpf|rg|e?mails?|telefones?|phones?|documentos?|documents?|assinaturas?|signatures?|evidences?|evidencias?|photos?|fotos?|images?|imagem|imagens|attachments?|anexos?|arquivos?|files?|filename|filekey|base64|dataurl|saude|medical|exames?|asos?|tokens?|passwords?|senhas?|pdfs?|urls?|private|presigned)(?:_|$)/;
+  /(?:^|_)(?:authorization|headers?|cookies?|csrf|cpf|rg|e?mails?|telefones?|phones?|documentos?|documents?|assinaturas?|signatures?|photos?|fotos?|images?|imagem|imagens|attachments?|anexos?|arquivos?|files?|filename|filekey|base64|dataurl|saude|medical|exames?|asos?|tokens?|passwords?|senhas?|pdfs?|urls?|private|presigned)(?:_|$)/;
 
-const isSensitiveDraftKey = (key: string) =>
-  SENSITIVE_DRAFT_KEY_PATTERN.test(
-    key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase(),
+/**
+ * "Evidência observada" é texto que a pessoa escreveu e fica. O arquivo de
+ * evidência, com foto, local e hash, não.
+ */
+const EVIDENCE_KEY_PATTERN = /(?:^|_)(?:evidences?|evidencias?)(?:_|$)/;
+
+const isSensitiveDraftField = (key: string, value: unknown) => {
+  // Sim ou não não identifica ninguém: `exige_foto_quando_nc` fica.
+  if (typeof value === "boolean") return false;
+  const words = key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+  return (
+    SENSITIVE_DRAFT_KEY_PATTERN.test(words) ||
+    (EVIDENCE_KEY_PATTERN.test(words) && typeof value !== "string")
   );
+};
 
 const CPF_PATTERN = /\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/;
 const DATA_URL_PATTERN = /^data:/i;
@@ -59,10 +70,7 @@ export function sanitizeSensitiveDraftValue(value: unknown): unknown {
     return Object.entries(value as Record<string, unknown>).reduce<
       Record<string, unknown>
     >((acc, [key, item]) => {
-      // Sim ou não não identifica ninguém: `exige_foto_quando_nc` fica.
-      if (isSensitiveDraftKey(key) && typeof item !== "boolean") {
-        return acc;
-      }
+      if (isSensitiveDraftField(key, item)) return acc;
       acc[key] = sanitizeSensitiveDraftValue(item);
       return acc;
     }, {});

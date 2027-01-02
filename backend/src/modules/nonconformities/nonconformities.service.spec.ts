@@ -463,6 +463,45 @@ describe('NonConformitiesService', () => {
     expect(result.closed_at).toBeInstanceOf(Date);
   });
 
+  it('a edição que não cita uma foto não apaga a foto', async () => {
+    const reference = (name: string) =>
+      `gst:nc-attachment:${Buffer.from(
+        JSON.stringify({
+          v: 1,
+          kind: 'governed-storage',
+          fileKey: `documents/company-1/nonconformity-attachments/nc-1/${name}`,
+          originalName: name,
+          mimeType: 'image/png',
+          uploadedAt: '2027-01-02T12:00:00.000Z',
+        }),
+      ).toString('base64url')}`;
+    const legacy = [
+      'https://antigo.example.com/a.jpg',
+      'https://antigo.example.com/b.jpg',
+    ];
+    const entity = {
+      id: 'nc-1',
+      company_id: 'company-1',
+      status: NcStatus.ABERTA,
+      anexos: [reference('foto-1.png'), ...legacy, reference('foto-2.png')],
+    } as unknown as NonConformity;
+    jest.spyOn(service, 'findOneEntity').mockResolvedValue(entity);
+    _lockedNcRow = entity as unknown as Record<string, unknown>;
+
+    // A tela foi aberta antes de chegar a foto 2, e a pessoa tirou um link antigo.
+    const result = await service.update('nc-1', {
+      descricao: 'Texto corrigido',
+      anexos: [reference('foto-1.png'), legacy[1]],
+    });
+
+    expect(result.anexos).toEqual([
+      reference('foto-1.png'),
+      legacy[1],
+      reference('foto-2.png'),
+    ]);
+    expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+  });
+
   it('permite a transição de encerramento após assinatura sem liberar edição de conteúdo', async () => {
     const entity = {
       id: 'nc-1',

@@ -1164,10 +1164,19 @@ export class NonConformitiesService {
       );
     }
     if (dto.anexos !== undefined) {
-      payload.anexos = this.normalizeAttachments(dto.anexos, {
-        allowedGovernedReferences,
-        allowedLegacyReferences,
-      });
+      // O anexo enviado ao sistema só sai por DELETE :id/attachments/:index. A
+      // lista de quem edita pode estar velha: um colega acabou de anexar uma
+      // foto, e a falta dela aqui não é um pedido para apagá-la.
+      const sent = new Set(
+        this.normalizeAttachments(dto.anexos, {
+          allowedGovernedReferences,
+          allowedLegacyReferences,
+        }),
+      );
+      payload.anexos = (existingAttachments ?? []).filter(
+        (reference) =>
+          allowedGovernedReferences.has(reference) || sent.has(reference),
+      );
     }
     if (dto.assinatura_responsavel_area !== undefined) {
       payload.assinatura_responsavel_area = this.normalizeOptionalText(
@@ -1516,9 +1525,6 @@ export class NonConformitiesService {
   ): Promise<NonConformityResponseDto> {
     const nonConformity = await this.findOneEntity(id);
     await this.assertNcDocumentMutable(nonConformity);
-    const previousGovernedAttachments = this.getGovernedAttachmentEntries(
-      nonConformity.anexos,
-    );
     const payload = this.buildUpdatePayload(
       updateNonConformityDto,
       nonConformity.anexos,
@@ -1607,16 +1613,6 @@ export class NonConformitiesService {
       throw error;
     }
     const { saved } = mutation;
-    const nextAttachmentReferences = new Set(saved.anexos ?? []);
-    const removedGovernedAttachments = previousGovernedAttachments.filter(
-      ({ reference }) => !nextAttachmentReferences.has(reference),
-    );
-    if (removedGovernedAttachments.length > 0) {
-      await this.cleanupGovernedAttachmentFiles(
-        nonConformity,
-        removedGovernedAttachments,
-      );
-    }
     const legacyAttachmentCount = this.countLegacyAttachments(saved.anexos);
     if (legacyAttachmentCount > 0) {
       this.logNcEvent('warn', 'nc_legacy_attachments_preserved', {
