@@ -1,5 +1,10 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { getMetadataArgsStorage, Repository } from 'typeorm';
+import {
+  LessThan,
+  MoreThanOrEqual,
+  Repository,
+  getMetadataArgsStorage,
+} from 'typeorm';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { CorrectiveAction } from './entities/corrective-action.entity';
 import { CorrectiveActionsService } from './corrective-actions.service';
@@ -137,9 +142,10 @@ describe('CorrectiveActionsService', () => {
       const notificationsService = {
         create: jest.fn().mockResolvedValue(undefined),
       };
+      const update = jest.fn().mockResolvedValue({ affected: 0 });
       const service = makeService({
         correctiveActionsRepository: {
-          update: jest.fn().mockResolvedValue({ affected: 0 }),
+          update,
           find: jest.fn().mockResolvedValue(options.actions),
           save,
         } as unknown as Partial<Repository<CorrectiveAction>>,
@@ -150,11 +156,34 @@ describe('CorrectiveActionsService', () => {
       return {
         service,
         save,
+        update,
         notificationsRepository,
         usersRepository,
         notificationsService,
       };
     };
+
+    it('vence a ação só quando o dia do prazo termina em Brasília', async () => {
+      const { service, update, notificationsRepository } = setup({
+        actions: [makeOverdue('a1')],
+      });
+      // 22h do dia 10 em Brasília, já dia 11 em UTC
+      jest.useFakeTimers({ now: new Date('2027-01-11T01:00:00.000Z') });
+      try {
+        await service.runSlaEscalationSweep();
+      } finally {
+        jest.useRealTimers();
+      }
+
+      const [where] = update.mock.calls[0] as [{ due_date: unknown }];
+      expect(where.due_date).toEqual(LessThan('2027-01-10'));
+      const [sentToday] = notificationsRepository.find.mock.calls[0] as [
+        { where: { createdAt: unknown } },
+      ];
+      expect(sentToday.where.createdAt).toEqual(
+        MoreThanOrEqual(new Date('2027-01-10T03:00:00.000Z')),
+      );
+    });
 
     it('notifica o mesmo responsável por cada ação vencida, não só pela primeira', async () => {
       const { service, notificationsService, save } = setup({
@@ -440,18 +469,20 @@ describe('CorrectiveActionsService', () => {
         >,
       });
 
-      const now = new Date();
-      await service.create({
-        title: 'Test',
-        description: 'Descrição',
-        priority: 'high',
-      });
+      // 22h do dia 10 em Brasília, já dia 11 em UTC
+      jest.useFakeTimers({ now: new Date('2027-01-11T01:00:00.000Z') });
+      try {
+        await service.create({
+          title: 'Test',
+          description: 'Descrição',
+          priority: 'high',
+        });
+      } finally {
+        jest.useRealTimers();
+      }
 
       // high priority SLA = 3 days
-      const due = saved.due_date as unknown as Date;
-      expect(due).toBeDefined();
-      const diffDays = (due.getTime() - now.getTime()) / (1000 * 60 * 60 * 24);
-      expect(Math.round(diffDays)).toBe(3);
+      expect(saved.due_date).toEqual(new Date('2027-01-13'));
     });
 
     it('defaults priority to medium and sla_days to 7 when not provided', async () => {

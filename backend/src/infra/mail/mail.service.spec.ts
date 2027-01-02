@@ -132,9 +132,11 @@ describe('MailService', () => {
   // Mock dos serviços de domínio
   const mockDomainService = {
     findOne: jest.fn(),
+    findOneEntity: jest.fn().mockResolvedValue({}),
     getPdfAccess: jest.fn(),
     findAll: jest.fn().mockResolvedValue([]),
     findAllActive: jest.fn().mockResolvedValue([]),
+    update: jest.fn(),
   };
 
   const mockTenantService = {
@@ -348,6 +350,80 @@ describe('MailService', () => {
       loggerWarnSpy.mockRestore();
       loggerLogSpy.mockRestore();
     }
+  });
+
+  describe('hora de envio do resumo diário', () => {
+    const settings = (overrides: object = {}) => ({
+      enabled: true,
+      recipients: [],
+      includeWhatsapp: false,
+      lookaheadDays: 30,
+      includeComplianceSummary: true,
+      includeOperationsSummary: true,
+      includeOccurrencesSummary: true,
+      deliveryHour: 8,
+      weekdaysOnly: true,
+      cadenceDays: 1,
+      skipWhenNoPending: true,
+      minimumPendingItems: 1,
+      snoozeUntil: null,
+      lastScheduledDispatchAt: null,
+      ...overrides,
+    });
+    const schedule = () =>
+      service as unknown as {
+        shouldDispatchScheduledAlert(settings: object, now: Date): boolean;
+        computeNextScheduledDispatchAt(
+          settings: object,
+          now: Date,
+        ): string | null;
+      };
+    const at = (time: string) => new Date(`${time}:00-03:00`);
+
+    it.each([
+      ['8h de sexta', '2027-01-08T08:10', true],
+      ['5h de sexta, 8h em UTC', '2027-01-08T05:10', false],
+      ['8h de sábado', '2027-01-09T08:10', false],
+    ])('%s: %s → %s', (_label, time, sends) => {
+      expect(
+        schedule().shouldDispatchScheduledAlert(settings(), at(time)),
+      ).toBe(sends);
+    });
+
+    it.each([
+      [
+        'de madrugada, no mesmo dia',
+        '2027-01-07T05:00',
+        {},
+        '2027-01-07T08:00',
+      ],
+      [
+        'depois da hora, no dia seguinte',
+        '2027-01-07T22:30',
+        {},
+        '2027-01-08T08:00',
+      ],
+      [
+        'na sexta à noite, na segunda',
+        '2027-01-08T22:30',
+        {},
+        '2027-01-11T08:00',
+      ],
+      [
+        'a cada 3 dias, contando do último envio',
+        '2027-01-06T09:00',
+        { lastScheduledDispatchAt: at('2027-01-05T08:00').toISOString() },
+        '2027-01-08T08:00',
+      ],
+    ])('próximo envio %s', (_label, now, overrides, next) => {
+      const cadence = 'lastScheduledDispatchAt' in overrides ? 3 : 1;
+      expect(
+        schedule().computeNextScheduledDispatchAt(
+          settings({ ...overrides, cadenceDays: cadence }),
+          at(now),
+        ),
+      ).toBe(at(next).toISOString());
+    });
   });
 
   describe('sendMailSimple', () => {
@@ -919,20 +995,18 @@ describe('MailService', () => {
       ).rejects.toThrow(NotFoundException);
     });
 
-    it('continua processando o lote mesmo quando uma empresa falha', async () => {
+    it('continua com as outras empresas quando o envio de uma falha', async () => {
       process.env.API_CRONS_DISABLED = 'false';
+      jest.useFakeTimers({ now: new Date('2027-01-08T08:00:00-03:00') });
       mockDomainService.findAllActive.mockResolvedValue([
         { id: 'company-1' },
         { id: 'company-2' },
       ]);
-      mockConfigService.get.mockImplementation(((key: string) => {
+      mockConfigService.get.mockImplementation((key: string) => {
         if (key === 'RESEND_API_KEY') return 're_123456';
         if (key === 'MAIL_FROM_EMAIL') return 'test@example.com';
-        if (key === 'MAIL_ALERT_TO') return 'ops@example.com';
-        if (key === 'MAIL_ALERT_COMPANY_BATCH_SIZE') return '10';
-        if (key === 'MAIL_ALERT_COMPANY_MAX_PARALLEL') return '2';
         return null;
-      }) as never);
+      });
 
       const dispatchAlertsSpy = jest
         .spyOn(service, 'dispatchAlerts')
@@ -944,13 +1018,36 @@ describe('MailService', () => {
           whatsappSent: false,
         });
 
-      await expect(
-        (
+      try {
+        await (
           service as unknown as MailServiceWithScheduledAlerts
-        ).runScheduledAlerts(),
-      ).resolves.toBeUndefined();
+        ).runScheduledAlerts();
+      } finally {
+        jest.useRealTimers();
+      }
 
       expect(dispatchAlertsSpy).toHaveBeenCalledTimes(2);
+      const [[marked, { alert_settings }]] = mockDomainService.update.mock
+        .calls as [[string, { alert_settings: object }]];
+      expect(marked).toBe('company-2');
+      expect(alert_settings).toMatchObject({
+        lastScheduledDispatchAt: '2027-01-08T11:00:00.000Z',
+      });
+    });
+
+    it('não envia quando não consegue ler a configuração da empresa', async () => {
+      process.env.API_CRONS_DISABLED = 'false';
+      mockDomainService.findAllActive.mockResolvedValue([{ id: 'company-1' }]);
+      mockDomainService.findOneEntity.mockRejectedValueOnce(
+        new Error('banco fora'),
+      );
+      const dispatchAlertsSpy = jest.spyOn(service, 'dispatchAlerts');
+
+      await (
+        service as unknown as MailServiceWithScheduledAlerts
+      ).runScheduledAlerts();
+
+      expect(dispatchAlertsSpy).not.toHaveBeenCalled();
     });
   });
 

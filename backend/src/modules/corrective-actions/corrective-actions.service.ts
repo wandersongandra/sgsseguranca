@@ -41,6 +41,11 @@ import {
   toOffsetPage,
 } from '../../shared/utils/offset-pagination.util';
 import { dropStaleRelations } from '../../shared/database/stale-relations.util';
+import {
+  getBrazilCivilDateKey,
+  getBrazilDateKeyIn,
+  getBrazilDayStart,
+} from '../../shared/utils/document-calendar.util';
 
 const ESCALATION_TITLE_PREFIX = 'Escalonamento SLA CAPA Nível';
 
@@ -181,7 +186,7 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
       DEFAULT_SLA_BY_PRIORITY.medium;
     const dueDate = dto.due_date
       ? new Date(dto.due_date)
-      : this.addDays(slaDays);
+      : new Date(getBrazilDateKeyIn(slaDays));
 
     const entity = this.correctiveActionsRepository.create({
       title: dto.title,
@@ -229,11 +234,10 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
     }
 
     if (filters?.due === 'soon') {
-      const limit = new Date();
-      limit.setDate(limit.getDate() + 7);
+      const limit = getBrazilDateKeyIn(7);
       return rows.filter((row) => {
         if (row.status === 'done') return false;
-        return row.due_date <= limit;
+        return (getBrazilCivilDateKey(row.due_date) ?? '') <= limit;
       });
     }
 
@@ -286,16 +290,13 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
     }
 
     if (filters?.due === 'soon') {
-      const now = new Date();
-      const limitDate = new Date(now);
-      limitDate.setDate(limitDate.getDate() + 7);
       query
         .andWhere('ca.status NOT IN (:...ignoredStatuses)', {
           ignoredStatuses: ['done', 'cancelled'],
         })
-        .andWhere('ca.due_date BETWEEN :now AND :limitDate', {
-          now,
-          limitDate,
+        .andWhere('ca.due_date BETWEEN :today AND :limitDate', {
+          today: getBrazilDateKeyIn(0),
+          limitDate: getBrazilDateKeyIn(7),
         });
     }
 
@@ -391,7 +392,7 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
             ? new Date(
                 nc.acao_definitiva_data_prevista || nc.acao_definitiva_prazo!,
               ).toISOString()
-            : this.addDays(7).toISOString(),
+            : getBrazilDateKeyIn(7),
         responsible_name:
           nc.acao_definitiva_responsavel || nc.responsavel_area || undefined,
         priority: this.mapRiskToPriority(nc.risco_nivel),
@@ -415,10 +416,6 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
   }
 
   async getSlaOverview() {
-    const now = new Date();
-    const next48Hours = new Date(now);
-    next48Hours.setHours(now.getHours() + 48);
-
     const counters = await this.scopedActionsQuery()
       .select('COUNT(*)', 'total')
       .addSelect(
@@ -427,7 +424,7 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
       )
       .addSelect("SUM(CASE WHEN ca.status = 'done' THEN 1 ELSE 0 END)", 'done')
       .addSelect(
-        "SUM(CASE WHEN ca.status NOT IN ('done', 'cancelled') AND ca.due_date >= :now AND ca.due_date <= :next48Hours THEN 1 ELSE 0 END)",
+        "SUM(CASE WHEN ca.status NOT IN ('done', 'cancelled') AND ca.due_date BETWEEN :today AND :dayAfterTomorrow THEN 1 ELSE 0 END)",
         'dueSoon',
       )
       .addSelect(
@@ -438,7 +435,10 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
         "SUM(CASE WHEN ca.priority = 'high' AND ca.status NOT IN ('done', 'cancelled') THEN 1 ELSE 0 END)",
         'highOpen',
       )
-      .setParameters({ now, next48Hours })
+      .setParameters({
+        today: getBrazilDateKeyIn(0),
+        dayAfterTomorrow: getBrazilDateKeyIn(2),
+      })
       .getRawOne<{
         total: string;
         overdue: string;
@@ -559,7 +559,7 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
         source_id: audit.id,
         source_type: 'audit',
         site_id: audit.site_id,
-        due_date: this.addDays(15).toISOString(),
+        due_date: getBrazilDateKeyIn(15),
         responsible_user_id: audit.auditor_id,
         priority: firstNC?.classificacao
           ? this.mapRiskToPriority(firstNC.classificacao)
@@ -661,11 +661,12 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
    * N+1. Mantém a listagem coerente com o prazo sem arrastar o escalonamento
    * junto.
    */
+  /** O prazo é um dia, sem hora: a ação só vence quando ele termina no Brasil. */
   private async markOverdueStatus(): Promise<void> {
     const scope = this.getSiteAccessScopeOrThrow();
     const where = this.scopedWhere(scope, {
       status: 'open',
-      due_date: LessThan(new Date()),
+      due_date: LessThan(getBrazilDateKeyIn(0) as unknown as Date),
       deleted_at: IsNull(),
     });
     await this.correctiveActionsRepository.update(where, { status: 'overdue' });
@@ -694,8 +695,7 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
     });
 
     let notificationsCreated = 0;
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
+    const todayStart = getBrazilDayStart();
 
     // Deduplicação por (destinatário, título, ação). O título é igual para
     // todas as ações do mesmo nível, então deduplicar só por título descartava

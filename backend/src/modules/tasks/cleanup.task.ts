@@ -11,6 +11,7 @@ import {
   getUtcHourJobKey,
 } from '../../infra/queue/default-job-options';
 import { PrivilegedDbService } from '../../shared/database/privileged-db.service';
+import { BRAZIL_TIME_ZONE } from '../../shared/utils/document-calendar.util';
 
 const DLQ_ALERT_THRESHOLD =
   parseInt(process.env.DLQ_MAX_WAITING || '2000', 10) * 0.75;
@@ -54,7 +55,7 @@ export class CleanupTask {
     private readonly privilegedDb: PrivilegedDbService,
   ) {}
 
-  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
+  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT, { timeZone: BRAZIL_TIME_ZONE })
   async cleanupOldLogs() {
     if (isApiCronDisabled()) {
       this.logger.warn(
@@ -79,7 +80,7 @@ export class CleanupTask {
     this.reportPurgeResult('audit_logs', eligible, deleted, retentionDays);
   }
 
-  @Cron('15 4 * * *') // Diariamente às 04:15 — fora do horário do cleanupOldLogs (meia-noite)
+  @Cron('15 4 * * *', { timeZone: BRAZIL_TIME_ZONE })
   async cleanupOldAprMetrics() {
     if (isApiCronDisabled()) {
       this.logger.warn(
@@ -291,20 +292,7 @@ export class CleanupTask {
     );
   }
 
-  @Cron(CronExpression.EVERY_WEEK)
-  generateWeeklyReports() {
-    if (isApiCronDisabled()) {
-      this.logger.warn(
-        'API_CRONS_DISABLED=true: geração semanal agendada foi pulada neste runtime.',
-      );
-      return;
-    }
-
-    this.logger.log('Starting weekly reports generation...');
-    // Lógica de geração de relatórios semanais
-  }
-
-  @Cron('0 8 * * *') // Daily at 08:00
+  @Cron('0 8 * * *', { timeZone: BRAZIL_TIME_ZONE })
   async runExpiryNotifications() {
     if (isApiCronDisabled()) {
       this.logger.warn(

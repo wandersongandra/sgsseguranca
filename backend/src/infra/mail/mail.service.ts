@@ -56,7 +56,9 @@ import { PrivilegedDbService } from '../../shared/database/privileged-db.service
 import type { StorageObjectOwner } from '../../shared/storage/storage-object-reference';
 import {
   formatBrazilDate,
+  getBrazilClock,
   getBrazilDateKey,
+  getBrazilDayStart,
 } from '../../shared/utils/document-calendar.util';
 
 type MailContext = { companyId?: string; userId?: string };
@@ -130,6 +132,12 @@ type CompanyAlertSettings = {
   lastScheduledDispatchAt: string | null;
 };
 
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+const isWeekendInBrazil = (date: Date): boolean =>
+  [0, 6].includes(getBrazilClock(date).weekday);
+
 const DEFAULT_COMPANY_ALERT_SETTINGS: CompanyAlertSettings = {
   enabled: true,
   recipients: [],
@@ -173,7 +181,6 @@ export class MailService {
   private readonly logger = new Logger(MailService.name);
   private alertsRunning = false;
   private lastScheduledAlertsAt = 0;
-  private scheduledAlertsCursor = 0;
   private lastMissingProviderScheduledAlertWarnAt = 0;
 
   constructor(
@@ -1776,30 +1783,9 @@ export class MailService {
   private async getCompanyAlertSettings(
     companyId: string,
   ): Promise<CompanyAlertSettings> {
-    const buildFallbackSettings = (): CompanyAlertSettings => ({
-      ...DEFAULT_COMPANY_ALERT_SETTINGS,
-      deliveryHour: new Date().getHours(),
-      weekdaysOnly: false,
-    });
-
-    const companiesServiceWithEntityLookup = this
-      .companiesService as unknown as {
-      findOneEntity?: (id: string) => Promise<{ alert_settings?: unknown }>;
-    };
-    if (typeof companiesServiceWithEntityLookup.findOneEntity !== 'function') {
-      return buildFallbackSettings();
-    }
-
-    let company: { alert_settings?: unknown };
-    try {
-      company =
-        (await companiesServiceWithEntityLookup.findOneEntity(companyId)) || {};
-    } catch {
-      return buildFallbackSettings();
-    }
-    const raw = isLooseRecord(company.alert_settings)
-      ? company.alert_settings
-      : {};
+    const { alert_settings: saved } =
+      await this.companiesService.findOneEntity(companyId);
+    const raw: Record<string, unknown> = isLooseRecord(saved) ? saved : {};
 
     const recipients = Array.isArray(raw.recipients)
       ? raw.recipients
@@ -2259,38 +2245,21 @@ export class MailService {
     try {
       this.lastScheduledAlertsAt = now;
       const companies = await this.companiesService.findAllActive();
-      if (!companies.length) {
-        return;
-      }
-
-      const batchSize = this.getEnvNumber('MAIL_ALERT_COMPANY_BATCH_SIZE', 10);
       const maxParallel = this.getEnvNumber(
         'MAIL_ALERT_COMPANY_MAX_PARALLEL',
         2,
       );
-      const companyBatch = this.selectCompanyBatch(companies, batchSize);
 
-      for (let i = 0; i < companyBatch.length; i += maxParallel) {
-        const chunk = companyBatch.slice(i, i + maxParallel);
+      for (let i = 0; i < companies.length; i += maxParallel) {
+        const chunk = companies.slice(i, i + maxParallel);
         const results = await Promise.allSettled(
-          chunk.map(async (company) => {
-            const settings = await this.getCompanyAlertSettings(company.id);
-            const nowDate = new Date();
-            if (!this.shouldDispatchScheduledAlert(settings, nowDate)) {
-              return null;
-            }
-
-            const result = await this.dispatchAlerts({
-              companyId: company.id,
-              respectAutomationEnabled: true,
-            });
-
-            if (result.recipients.length) {
-              await this.markScheduledDispatch(company.id, settings, nowDate);
-            }
-
-            return result;
-          }),
+          chunk.map(({ id }) =>
+            // Sem a empresa no contexto, o banco esconde a configuração dela.
+            this.tenantService.run(
+              { companyId: id, isSuperAdmin: false, siteScope: 'all' },
+              () => this.sendDailySummaryIfDue(id),
+            ),
+          ),
         );
 
         results.forEach((result, index) => {
@@ -2316,6 +2285,30 @@ export class MailService {
         });
       }
     }
+  }
+
+  private async sendDailySummaryIfDue(companyId: string): Promise<void> {
+    const now = new Date();
+    const settings = await this.getCompanyAlertSettings(companyId);
+    if (!this.shouldDispatchScheduledAlert(settings, now)) {
+      return;
+    }
+
+    const { recipients } = await this.dispatchAlerts({
+      companyId,
+      respectAutomationEnabled: true,
+    });
+    if (!recipients.length) {
+      return;
+    }
+
+    // Lê de novo: alguém pode ter mudado a configuração durante o envio.
+    await this.companiesService.update(companyId, {
+      alert_settings: {
+        ...(await this.getCompanyAlertSettings(companyId)),
+        lastScheduledDispatchAt: now.toISOString(),
+      },
+    });
   }
 
   async listLogs(filters: {
@@ -2560,25 +2553,6 @@ export class MailService {
     };
   }
 
-  private selectCompanyBatch<T extends { id: string }>(
-    companies: T[],
-    batchSize: number,
-  ): T[] {
-    if (!companies.length) {
-      return [];
-    }
-    const size = Math.max(1, Math.min(batchSize, companies.length));
-    const start = this.scheduledAlertsCursor % companies.length;
-    const selected: T[] = [];
-
-    for (let index = 0; index < size; index += 1) {
-      selected.push(companies[(start + index) % companies.length]);
-    }
-
-    this.scheduledAlertsCursor = (start + size) % companies.length;
-    return selected;
-  }
-
   private computeNextScheduledDispatchAt(
     settings: CompanyAlertSettings,
     baseDate = new Date(),
@@ -2587,38 +2561,26 @@ export class MailService {
       return null;
     }
 
-    let candidate = new Date(baseDate);
+    const snoozeUntil = new Date(settings.snoozeUntil ?? NaN);
+    const start = snoozeUntil > baseDate ? snoozeUntil : baseDate;
+    const deliveryOn = (date: Date, daysLater: number) =>
+      new Date(
+        getBrazilDayStart(date).getTime() +
+          daysLater * DAY_MS +
+          settings.deliveryHour * HOUR_MS,
+      );
 
-    if (settings.snoozeUntil) {
-      const snoozeUntil = new Date(settings.snoozeUntil);
-      if (!Number.isNaN(snoozeUntil.getTime()) && snoozeUntil > candidate) {
-        candidate = snoozeUntil;
-      }
+    let candidate = deliveryOn(
+      start,
+      getBrazilClock(start).hour >= settings.deliveryHour ? 1 : 0,
+    );
+    const lastSent = new Date(settings.lastScheduledDispatchAt ?? NaN);
+    if (!Number.isNaN(lastSent.getTime())) {
+      const earliest = deliveryOn(lastSent, settings.cadenceDays);
+      candidate = candidate < earliest ? earliest : candidate;
     }
-
-    candidate.setMinutes(0, 0, 0);
-    if (candidate.getHours() >= settings.deliveryHour) {
-      candidate.setDate(candidate.getDate() + 1);
-    }
-    candidate.setHours(settings.deliveryHour, 0, 0, 0);
-
-    if (settings.lastScheduledDispatchAt) {
-      const lastSent = new Date(settings.lastScheduledDispatchAt);
-      if (!Number.isNaN(lastSent.getTime())) {
-        const minByCadence = new Date(lastSent);
-        minByCadence.setHours(settings.deliveryHour, 0, 0, 0);
-        minByCadence.setDate(minByCadence.getDate() + settings.cadenceDays);
-        if (candidate < minByCadence) {
-          candidate = minByCadence;
-        }
-      }
-    }
-
-    if (settings.weekdaysOnly) {
-      while (candidate.getDay() === 0 || candidate.getDay() === 6) {
-        candidate.setDate(candidate.getDate() + 1);
-        candidate.setHours(settings.deliveryHour, 0, 0, 0);
-      }
+    while (settings.weekdaysOnly && isWeekendInBrazil(candidate)) {
+      candidate = deliveryOn(candidate, 1);
     }
 
     return candidate.toISOString();
@@ -2639,14 +2601,11 @@ export class MailService {
       }
     }
 
-    if (settings.weekdaysOnly) {
-      const day = now.getDay();
-      if (day === 0 || day === 6) {
-        return false;
-      }
+    if (settings.weekdaysOnly && isWeekendInBrazil(now)) {
+      return false;
     }
 
-    if (now.getHours() !== settings.deliveryHour) {
+    if (getBrazilClock(now).hour !== settings.deliveryHour) {
       return false;
     }
 
@@ -2659,28 +2618,9 @@ export class MailService {
       return true;
     }
 
-    const nowStart = new Date(now);
-    nowStart.setHours(0, 0, 0, 0);
-    const lastStart = new Date(lastSent);
-    lastStart.setHours(0, 0, 0, 0);
-    const elapsedDays = Math.floor(
-      (nowStart.getTime() - lastStart.getTime()) / (24 * 60 * 60 * 1000),
-    );
-
-    return elapsedDays >= settings.cadenceDays;
-  }
-
-  private async markScheduledDispatch(
-    companyId: string,
-    settings: CompanyAlertSettings,
-    sentAt: Date,
-  ) {
-    await this.companiesService.update(companyId, {
-      alert_settings: {
-        ...settings,
-        lastScheduledDispatchAt: sentAt.toISOString(),
-      },
-    });
+    const elapsed =
+      getBrazilDayStart(now).getTime() - getBrazilDayStart(lastSent).getTime();
+    return elapsed >= settings.cadenceDays * DAY_MS;
   }
 
   private extractErrorMessage(error: unknown): string {

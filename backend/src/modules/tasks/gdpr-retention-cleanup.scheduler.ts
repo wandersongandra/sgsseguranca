@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { GDPRDeletionService } from '../admin/services/gdpr-deletion.service';
 import { isApiCronDisabled } from '../../shared/utils/scheduler.util';
+import { BRAZIL_TIME_ZONE } from '../../shared/utils/document-calendar.util';
 
 @Injectable()
 export class GdprRetentionCleanupScheduler {
@@ -13,7 +14,7 @@ export class GdprRetentionCleanupScheduler {
    * Executa a retenção LGPD diariamente no worker.
    * O serviço grava um run auditável em gdpr_retention_cleanup_runs.
    */
-  @Cron('30 3 * * *')
+  @Cron('30 3 * * *', { timeZone: BRAZIL_TIME_ZONE })
   async runDailyCleanup(): Promise<void> {
     if (isApiCronDisabled()) {
       this.logger.warn(

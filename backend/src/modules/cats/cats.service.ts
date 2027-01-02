@@ -65,6 +65,7 @@ import { PublicValidationGrantService } from '../../shared/services/public-valid
 import { SignaturesService } from '../signatures/signatures.service';
 import { companySummaryColumns } from '../companies/company-summary.select';
 import { dropStaleRelations } from '../../shared/database/stale-relations.util';
+import { brazilMonthSql } from '../../shared/utils/document-calendar.util';
 
 type CatPdfAvailability =
   'ready' | 'registered_without_signed_url' | 'not_emitted';
@@ -1123,7 +1124,7 @@ export class CatsService {
       .where('cat.company_id = :companyId', { companyId: scope.companyId });
     const byMonthQuery = this.catsRepository
       .createQueryBuilder('cat')
-      .select("DATE_TRUNC('month', cat.data_ocorrencia)", 'month')
+      .select(brazilMonthSql('cat.data_ocorrencia'), 'month')
       .addSelect('COUNT(*)', 'total')
       .where('cat.company_id = :companyId', { companyId: scope.companyId })
       .andWhere("cat.data_ocorrencia >= NOW() - INTERVAL '12 months'");
@@ -1153,8 +1154,8 @@ export class CatsService {
         .groupBy('cat.gravidade')
         .getRawMany<{ gravidade: string; total: string }>(),
       byMonthQuery
-        .groupBy("DATE_TRUNC('month', cat.data_ocorrencia)")
-        .orderBy("DATE_TRUNC('month', cat.data_ocorrencia)", 'ASC')
+        .groupBy(brazilMonthSql('cat.data_ocorrencia'))
+        .orderBy(brazilMonthSql('cat.data_ocorrencia'), 'ASC')
         .getRawMany<{ month: string; total: string }>(),
     ]);
 

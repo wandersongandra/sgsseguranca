@@ -8,9 +8,11 @@ import { buildRdoDocumentCode } from '../../modules/rdos/rdo-official-pdf';
 import {
   formatBrazilDate,
   formatBrazilDateTime,
-  getBrazilDateKey,
   getBrazilCivilDateKey,
   getBrazilCivilDateStartAsUtc,
+  getBrazilClock,
+  getBrazilDateKey,
+  getBrazilDateKeyIn,
   getBrazilDayEnd,
   getBrazilDayStart,
   getDocumentIsoCalendar,
@@ -129,6 +131,18 @@ describe('civil-day source contract', () => {
     expect(todayKeySource).not.toMatch(
       /toISOString\(\)\.(?:slice\(0,\s*10\)|split\(['"]T['"]\)\[0\])/,
     );
+  });
+});
+
+describe('relógio de Brasília', () => {
+  it.each([
+    ['23h de sábado', '2027-01-10T02:00:00.000Z', 23, 6, '2027-01-12'],
+    ['0h de domingo', '2027-01-10T03:00:00.000Z', 0, 0, '2027-01-13'],
+  ])('%s', (_label, instant, hour, weekday, inThreeDays) => {
+    const date = new Date(instant);
+
+    expect(getBrazilClock(date)).toEqual({ hour, weekday });
+    expect(getBrazilDateKeyIn(3, date)).toBe(inThreeDays);
   });
 });
 

@@ -54,6 +54,7 @@ import {
 import { normalizeOptionalSearchQuery } from '../../shared/utils/query-normalization.util';
 import { escapeLikePattern } from '../../shared/utils/sql.util';
 import {
+  brazilMonthSql,
   coerceDocumentDate,
   formatBrazilDate,
 } from '../../shared/utils/document-calendar.util';
@@ -2180,13 +2181,13 @@ export class NonConformitiesService {
     );
     const qb = this.nonConformitiesRepository
       .createQueryBuilder('nc')
-      .select("TO_CHAR(DATE_TRUNC('month', nc.created_at), 'YYYY-MM')", 'mes')
+      .select(`TO_CHAR(${brazilMonthSql('nc.created_at')}, 'YYYY-MM')`, 'mes')
       .addSelect('COUNT(*)', 'total')
       .where('nc.deleted_at IS NULL')
       .andWhere("nc.created_at >= NOW() - INTERVAL '12 months'")
       .andWhere('nc.company_id = :companyId', { companyId: scope.companyId })
-      .groupBy("DATE_TRUNC('month', nc.created_at)")
-      .orderBy("DATE_TRUNC('month', nc.created_at)", 'ASC');
+      .groupBy(brazilMonthSql('nc.created_at'))
+      .orderBy(brazilMonthSql('nc.created_at'), 'ASC');
 
     if (!scope.hasCompanyWideAccess) {
       const siteIds = getScopedSiteIds(scope);
