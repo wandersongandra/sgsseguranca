@@ -121,6 +121,7 @@ import {
   getDocumentIsoCalendar,
   postgresDateColumnToCivilDateString,
 } from '../../shared/utils/document-calendar.util';
+import { dropStaleRelations } from '../../shared/database/stale-relations.util';
 
 type RdoPdfAccessAvailability = GovernedPdfAccessAvailability;
 
@@ -1437,6 +1438,16 @@ export class RdosService {
       );
     }
 
+    if (
+      normalizedPayload.site_id !== undefined &&
+      normalizedPayload.site_id !== rdo.site_id
+    ) {
+      normalizedPayload.site_id = this.resolveWritableSiteId(
+        normalizedPayload.site_id,
+        this.getTenantContextOrThrow(),
+      );
+    }
+
     const responsavelId =
       normalizedPayload.responsavel_id !== undefined
         ? normalizedPayload.responsavel_id
@@ -1485,6 +1496,7 @@ export class RdosService {
       ]),
     );
     Object.assign(rdo, { ...normalizedPayload, company_id: rdo.company_id });
+    dropStaleRelations(rdo);
     const {
       saved,
       signaturesReset: _signaturesReset,
@@ -1525,7 +1537,7 @@ export class RdosService {
       ),
     );
     this.logRdoEvent('rdo_updated', saved);
-    return saved;
+    return this.findOne(saved.id);
   }
 
   async updateStatus(id: string, newStatus: string): Promise<Rdo> {

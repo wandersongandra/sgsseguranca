@@ -47,6 +47,7 @@ import { extractInlineLogoDataUrl } from '../../shared/services/pdf-standard-jsp
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { postgresDateColumnToCivilDateString } from '../../shared/utils/document-calendar.util';
 import { generateOfficialDidPdf } from './did-official-pdf';
+import { dropStaleRelations } from '../../shared/database/stale-relations.util';
 
 export type DidPdfAccessAvailability = GovernedPdfAccessAvailability;
 
@@ -381,7 +382,7 @@ export class DidsService {
       alreadyInDocument: [did.responsavel_id, ...this.getParticipantIds(did)],
     });
 
-    Object.assign(did, rest);
+    dropStaleRelations(Object.assign(did, rest));
     did.participants = participantIds.map((participantId) => ({
       id: participantId,
     })) as User[];
@@ -395,7 +396,7 @@ export class DidsService {
       didId: saved.id,
       companyId: saved.company_id,
     });
-    return saved;
+    return this.findOne(saved.id);
   }
 
   /**

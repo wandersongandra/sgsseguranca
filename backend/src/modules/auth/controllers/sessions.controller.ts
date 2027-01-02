@@ -18,11 +18,13 @@ import { TenantOptional } from '../../../shared/decorators/tenant-optional.decor
 import { SessionsService } from '../services/sessions.service';
 import { AuditAction as ForensicAuditAction } from '../../../shared/decorators/audit-action.decorator';
 import { AuthzOptional } from '../authz-optional.decorator';
+import { hashRefreshToken } from '../utils/refresh-token-hash.util';
 
 interface SessionRequest {
   user: {
     userId: string;
   };
+  cookies?: Record<string, string | undefined>;
 }
 
 @ApiTags('Sessions')
@@ -58,7 +60,11 @@ export class SessionsController {
   @ApiResponse({ status: 200, description: 'All other sessions revoked' })
   @ForensicAuditAction('delete', 'session')
   async removeAllOthers(@Req() req: SessionRequest) {
-    await this.sessionsService.revokeAllOthers(req.user.userId);
+    const currentRefreshToken = req.cookies?.['refresh_token'];
+    await this.sessionsService.revokeAllOthers(
+      req.user.userId,
+      currentRefreshToken ? hashRefreshToken(currentRefreshToken) : undefined,
+    );
     return { message: 'All sessions revoked' };
   }
 }

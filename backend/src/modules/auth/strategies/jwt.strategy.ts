@@ -17,6 +17,28 @@ type AuthenticatedHttpRequest = Request & {
   authPrincipal?: AuthenticatedPrincipal;
 };
 
+/** Um teste garante que cada prefixo existe de verdade entre as rotas. */
+export const SENSITIVE_PATH_PREFIXES = [
+  '/admin',
+  '/auth/change-password',
+  '/auth/confirm-password',
+  '/auth/mfa',
+  '/auth/signature-pin',
+  '/auth/step-up',
+  '/companies',
+  '/documents/import',
+  '/dossiers',
+  '/medical-exams',
+  '/privacy-governance',
+  '/privacy-requests',
+  '/profiles',
+  '/reports',
+  '/sessions',
+  '/signatures',
+  '/tenant-lifecycle',
+  '/users',
+] as const;
+
 // Token emitido quando must_change_password=true (ver AuthService.login):
 // TTL curto, sem refresh token, e só pode chamar a troca de senha.
 const FORCE_PASSWORD_CHANGE_ALLOWED_PATHS = new Set(['/auth/change-password']);
@@ -74,13 +96,29 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     assertJwtTokenType(payload, JWT_ACCESS_TOKEN_TYPE);
     assertJwtHasExpiration(payload);
 
-    // Checar blacklist: tokens revogados via logout são rejeitados imediatamente,
-    // sem esperar o TTL natural expirar.
+    // Checar blacklist e o corte de credenciais do usuário antes de reutilizar
+    // qualquer principal já resolvido no request. A decisão de fail-closed é
+    // restrita a administração e ações sensíveis: Redis fora não derruba o uso
+    // normal, mas não permite uma operação de alto impacto sem revogação.
+    const failClosed = this.mustFailClosed(request, payload);
     if (
       payload.jti &&
-      (await this.tokenRevocationService.isRevoked(payload.jti))
+      (await this.tokenRevocationService.isRevoked(payload.jti, { failClosed }))
     ) {
       throw new UnauthorizedException('Token revogado');
+    }
+
+    const userId =
+      this.readString(payload, 'app_user_id') ||
+      this.readString(payload, 'sub');
+    const issuedAt = this.readNumber(payload, 'iat');
+    if (
+      userId &&
+      (await this.tokenRevocationService.isUserAccessRevoked(userId, issuedAt, {
+        failClosed,
+      }))
+    ) {
+      throw new UnauthorizedException('Credenciais revogadas');
     }
 
     // Token de troca obrigatória de senha: só pode ser usado no endpoint de
@@ -127,5 +165,67 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     const trimmed = value.trim();
     return trimmed.length > 0 ? trimmed : undefined;
+  }
+
+  private readNumber(
+    source: Record<string, unknown> | null | undefined,
+    key: string,
+  ): number | undefined {
+    const value = source?.[key];
+    return typeof value === 'number' && Number.isFinite(value)
+      ? value
+      : undefined;
+  }
+
+  private mustFailClosed(
+    request: AuthenticatedHttpRequest,
+    payload: Record<string, unknown>,
+  ): boolean {
+    if (this.isPrivilegedToken(payload)) {
+      return true;
+    }
+
+    const rawPath = String(request?.path || request?.originalUrl || '')
+      .split('?')[0]
+      .replace(/\/{2,}/g, '/');
+    // URI versioning exposes the same sensitive handlers as `/v1/...` and
+    // `/...`. Normalize only the leading API version before applying the
+    // fail-closed policy so a versioned route cannot bypass it.
+    const normalizedPath = rawPath.replace(/^\/v\d+(?=\/|$)/i, '') || '/';
+    return SENSITIVE_PATH_PREFIXES.some(
+      (prefix) =>
+        normalizedPath === prefix || normalizedPath.startsWith(`${prefix}/`),
+    );
+  }
+
+  private isPrivilegedToken(payload: Record<string, unknown>): boolean {
+    if (payload.isAdminGeral === true) {
+      return true;
+    }
+
+    const profile = payload.profile;
+    const profileName: string | undefined =
+      typeof profile === 'string'
+        ? profile
+        : profile &&
+            typeof profile === 'object' &&
+            'nome' in profile &&
+            typeof (profile as Record<string, unknown>).nome === 'string'
+          ? ((profile as Record<string, unknown>).nome as string)
+          : undefined;
+    const normalized = (profileName || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, '_');
+
+    return [
+      'SUPER_ADMIN',
+      'ADMIN_GERAL',
+      'ADMIN_EMPRESA',
+      'ADMINISTRADOR_GERAL',
+      'ADMINISTRADOR_DA_EMPRESA',
+    ].includes(normalized);
   }
 }

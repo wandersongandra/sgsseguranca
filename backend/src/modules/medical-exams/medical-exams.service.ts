@@ -43,6 +43,7 @@ import {
 } from '../users/document-people';
 import { PrivilegedDbService } from '../../shared/database/privileged-db.service';
 import { hashMedicalExamResult } from './medical-exam-security.util';
+import { dropStaleRelations } from '../../shared/database/stale-relations.util';
 import { getBrazilDateKey } from '../../shared/utils/document-calendar.util';
 
 const MEDICAL_EXAM_EXPIRY_SOON_DAYS = 30;
@@ -522,7 +523,7 @@ export class MedicalExamsService {
       exposureChanged &&
       (await this.isUserAnonymizedInCompany(exam.company_id, exam.user_id));
 
-    Object.assign(exam, encryptedPayload);
+    dropStaleRelations(Object.assign(exam, encryptedPayload));
 
     const saved = shouldRecomputeRetainedNames
       ? await this.medicalExamsRepository.manager.transaction(
@@ -540,9 +541,7 @@ export class MedicalExamsService {
         )
       : await this.medicalExamsRepository.save(exam);
 
-    this.decryptExamSensitiveFields(saved);
-    await this.restoreExamUserNames([saved]);
-    return saved;
+    return this.findOne(saved.id);
   }
 
   private async isUserAnonymizedInCompany(

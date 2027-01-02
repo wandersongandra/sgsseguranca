@@ -18,6 +18,10 @@ describe('AuthPrincipalService', () => {
     emit: jest.Mock;
     tenantMismatch: jest.Mock;
   };
+  let tokenRevocationService: {
+    isRevoked: jest.Mock;
+    isUserAccessRevoked: jest.Mock;
+  };
 
   beforeEach(() => {
     dataSource = {
@@ -37,11 +41,16 @@ describe('AuthPrincipalService', () => {
       emit: jest.fn(),
       tenantMismatch: jest.fn(),
     };
+    tokenRevocationService = {
+      isRevoked: jest.fn().mockResolvedValue(false),
+      isUserAccessRevoked: jest.fn().mockResolvedValue(false),
+    };
 
     service = new AuthPrincipalService(
       configService as unknown as ConfigService,
       dataSource as unknown as DataSource,
       securityAudit as unknown as SecurityAuditService,
+      tokenRevocationService as never,
     );
   });
 
@@ -253,6 +262,22 @@ describe('AuthPrincipalService', () => {
     expect(dataSource.query).toHaveBeenCalledTimes(1);
   });
 
+  it('limita o cache do bridge a 60 segundos mesmo com configuração maior', () => {
+    const previous = process.env.AUTH_PRINCIPAL_BRIDGE_CACHE_TTL_SECONDS;
+    process.env.AUTH_PRINCIPAL_BRIDGE_CACHE_TTL_SECONDS = '300';
+
+    const ttl = (
+      service as unknown as { getBridgeCacheTtlMs: () => number }
+    ).getBridgeCacheTtlMs();
+
+    expect(ttl).toBe(60_000);
+    if (previous === undefined) {
+      delete process.env.AUTH_PRINCIPAL_BRIDGE_CACHE_TTL_SECONDS;
+    } else {
+      process.env.AUTH_PRINCIPAL_BRIDGE_CACHE_TTL_SECONDS = previous;
+    }
+  });
+
   it('exige issuer, audience, algoritmo HS256, token_type access e exp no JWT', async () => {
     const secret = testJwtSecret;
     const baseClaims = {
@@ -310,5 +335,60 @@ describe('AuthPrincipalService', () => {
         service.verifyAndResolveAccessToken(token),
       ).rejects.toBeInstanceOf(UnauthorizedException);
     }
+  });
+
+  it('rejeita token revogado também no resolvedor usado por websocket e middleware', async () => {
+    const token = jwt.sign(
+      {
+        sub: 'app-user-revoked',
+        app_user_id: 'app-user-revoked',
+        company_id: 'company-revoked',
+        jti: 'revoked-jti',
+        token_type: 'access',
+      },
+      testJwtSecret,
+      {
+        algorithm: 'HS256',
+        issuer: 'https://jwt.test.sgs.local',
+        audience: 'sgs-test',
+        expiresIn: '5m',
+      },
+    );
+    tokenRevocationService.isRevoked.mockResolvedValue(true);
+
+    await expect(service.verifyAndResolveAccessToken(token)).rejects.toThrow(
+      'Token revogado',
+    );
+    expect(dataSource.query).not.toHaveBeenCalled();
+  });
+
+  it('exige fail-closed para administrador no resolvedor sem contexto HTTP', async () => {
+    const token = jwt.sign(
+      {
+        sub: 'app-admin-revoked',
+        app_user_id: 'app-admin-revoked',
+        profile: { nome: 'ADMIN_EMPRESA' },
+        jti: 'admin-revoked-jti',
+        token_type: 'access',
+      },
+      testJwtSecret,
+      {
+        algorithm: 'HS256',
+        issuer: 'https://jwt.test.sgs.local',
+        audience: 'sgs-test',
+        expiresIn: '5m',
+      },
+    );
+    tokenRevocationService.isRevoked.mockRejectedValue(
+      new UnauthorizedException('Redis indisponível'),
+    );
+
+    await expect(service.verifyAndResolveAccessToken(token)).rejects.toThrow(
+      'Redis indisponível',
+    );
+    expect(tokenRevocationService.isRevoked).toHaveBeenCalledWith(
+      'admin-revoked-jti',
+      { failClosed: true },
+    );
   });
 });
