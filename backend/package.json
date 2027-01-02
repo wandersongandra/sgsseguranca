@@ -196,7 +196,7 @@
     "@opentelemetry/sdk-node": "^0.303.0",
     "@opentelemetry/sdk-trace": "^3.1.2",
     "@opentelemetry/semantic-conventions": "^1.45.0",
-    "@sentry/node": "^10.73.0",
+    "@sentry/node": "^11.28.0",
     "@turf/turf": "^7.5.1",
     "@types/geoip-lite": "^1.4.4",
     "@types/multer": "^2.3.0",
