@@ -22,7 +22,7 @@ import {
   In,
   Repository,
 } from 'typeorm';
-import { jsonToExcelBuffer } from '../../shared/utils/excel.util';
+import { queryToExcelBuffer } from '../../shared/utils/excel-export.util';
 import { Training, type TrainingInstructor } from './entities/training.entity';
 import { excludeSupersededTrainings } from './training-supersession';
 import {
@@ -1566,44 +1566,44 @@ export class TrainingsService {
       .leftJoin('training.company', 'company')
       .addSelect(companySummaryColumns('company'))
       .select([
+        'training.id',
         'training.nr_codigo',
         'training.nome',
         'training.data_vencimento',
         'training.data_conclusao',
         'training.carga_horaria',
         'training.created_at',
+        'user.id',
         'user.nome',
       ])
       .where('training.deleted_at IS NULL')
       .orderBy('training.data_vencimento', 'ASC');
     qb.andWhere('training.company_id = :tenantId', { tenantId });
     this.applyUserSiteScope(qb, 'user', scope);
-    const trainings = await this.restoreNames(await qb.getMany());
-
     const now = new Date();
-    const rows = trainings.map((t) => {
-      const expirationEnd = resolveBrazilCivilDateEndOfDay(t.data_vencimento);
-      const status = !t.data_vencimento
-        ? 'Sem validade'
-        : isBrazilCivilDateExpired(t.data_vencimento, now)
-          ? 'Vencido'
-          : expirationEnd &&
-              (expirationEnd.getTime() - now.getTime()) /
-                (1000 * 60 * 60 * 24) <=
-                30
-            ? 'Vencendo em breve'
-            : 'Em dia';
-      return {
-        'Código NR': t.nr_codigo ?? '',
-        Nome: t.nome,
-        Status: status,
-        'Data de Vencimento': formatBrazilDate(t.data_vencimento),
-        'Data de Conclusão': formatBrazilDate(t.data_conclusao),
-        'Carga Horária (h)': t.carga_horaria ?? '',
-        Funcionário: t.user?.nome ?? '',
-      };
-    });
-
-    return jsonToExcelBuffer(rows, 'Treinamentos');
+    return queryToExcelBuffer(qb, 'Treinamentos', async (batch) =>
+      (await this.restoreNames(batch)).map((t) => {
+        const expirationEnd = resolveBrazilCivilDateEndOfDay(t.data_vencimento);
+        const status = !t.data_vencimento
+          ? 'Sem validade'
+          : isBrazilCivilDateExpired(t.data_vencimento, now)
+            ? 'Vencido'
+            : expirationEnd &&
+                (expirationEnd.getTime() - now.getTime()) /
+                  (1000 * 60 * 60 * 24) <=
+                  30
+              ? 'Vencendo em breve'
+              : 'Em dia';
+        return {
+          'Código NR': t.nr_codigo ?? '',
+          Nome: t.nome,
+          Status: status,
+          'Data de Vencimento': formatBrazilDate(t.data_vencimento),
+          'Data de Conclusão': formatBrazilDate(t.data_conclusao),
+          'Carga Horária (h)': t.carga_horaria ?? '',
+          Funcionário: t.user?.nome ?? '',
+        };
+      }),
+    );
   }
 }

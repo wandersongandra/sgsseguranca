@@ -1,6 +1,5 @@
 import {
   aoaToExcelBuffer,
-  jsonToExcelBuffer,
   neutralizeExcelFormulaInjection,
   readExcelBuffer,
 } from './excel.util';
@@ -54,17 +53,5 @@ describe('excel.util — proteção contra formula/CSV injection (CWE-1236)', ()
     // Conteúdo legítimo permanece intacto.
     expect(sheet.rows[2][0]).toBe('Trabalho em altura');
     expect(sheet.rows[2][1]).toBe('Uso de cinto');
-  });
-
-  it('jsonToExcelBuffer neutraliza valores maliciosos no export (round-trip)', async () => {
-    const buffer = await jsonToExcelBuffer(
-      [{ titulo: '@SUM(A1:A9)', responsavel: 'João' }],
-      'Export',
-    );
-
-    const [sheet] = await readExcelBuffer(buffer);
-    // rows[0] é o cabeçalho; rows[1] é a linha de dados.
-    expect(sheet.rows[1][0]).toBe(`'@SUM(A1:A9)`);
-    expect(sheet.rows[1][1]).toBe('João');
   });
 });

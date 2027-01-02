@@ -26,7 +26,7 @@ import {
   Repository,
   SelectQueryBuilder,
 } from 'typeorm';
-import { jsonToExcelBuffer } from '../../shared/utils/excel.util';
+import { queryToExcelBuffer } from '../../shared/utils/excel-export.util';
 import {
   EquipamentoItem,
   MaoDeObraItem,
@@ -3081,46 +3081,49 @@ export class RdosService {
       qb.andWhere('rdo.site_id IN (:...siteIds)', { siteIds });
     }
 
-    const rdos = await qb.getMany();
-
-    const rows = rdos.map((r) => {
-      const totalTrab = (r.mao_de_obra ?? []).reduce(
-        (s, m) => s + (m.quantidade ?? 0),
-        0,
-      );
-      return {
-        Número: r.numero,
-        Data: formatBrazilDate(r.data),
-        'Obra/Setor': r.site?.nome ?? '',
-        Responsável: r.responsavel?.nome ?? '',
-        Status: r.status,
-        'Total Trabalhadores': totalTrab,
-        Equipamentos: (r.equipamentos ?? []).length,
-        Materiais: (r.materiais_recebidos ?? []).length,
-        'Serviços Exec.': (r.servicos_executados ?? []).length,
-        'Fotos Atividades': this.countActivityPhotos(r),
-        Ocorrências: (r.ocorrencias ?? []).length,
-        'Clima Manhã': r.clima_manha
-          ? (CLIMA_LABEL[r.clima_manha] ?? r.clima_manha)
-          : '',
-        'Clima Tarde': r.clima_tarde
-          ? (CLIMA_LABEL[r.clima_tarde] ?? r.clima_tarde)
-          : '',
-        'Temp. Mín (°C)': r.temperatura_min ?? '',
-        'Temp. Máx (°C)': r.temperatura_max ?? '',
-        'Condição Terreno': r.condicao_terreno ?? '',
-        'Houve Acidente': r.houve_acidente ? 'Sim' : 'Não',
-        'Houve Paralisação': r.houve_paralisacao ? 'Sim' : 'Não',
-        'Motivo Paralisação': r.motivo_paralisacao ?? '',
-        'Tem PDF': r.pdf_file_key ? 'Sim' : 'Não',
-        'Assinado Responsável': r.assinatura_responsavel ? 'Sim' : 'Não',
-        'Assinado Engenheiro': r.assinatura_engenheiro ? 'Sim' : 'Não',
-        Observações: r.observacoes ?? '',
-        'Programa Amanhã': r.programa_servicos_amanha ?? '',
-      };
-    });
-
-    return jsonToExcelBuffer(rows, 'RDOs');
+    return queryToExcelBuffer(
+      qb,
+      'RDOs',
+      (rdos) =>
+        rdos.map((r) => {
+          const totalTrab = (r.mao_de_obra ?? []).reduce(
+            (s, m) => s + (m.quantidade ?? 0),
+            0,
+          );
+          return {
+            Número: r.numero,
+            Data: formatBrazilDate(r.data),
+            'Obra/Setor': r.site?.nome ?? '',
+            Responsável: r.responsavel?.nome ?? '',
+            Status: r.status,
+            'Total Trabalhadores': totalTrab,
+            Equipamentos: (r.equipamentos ?? []).length,
+            Materiais: (r.materiais_recebidos ?? []).length,
+            'Serviços Exec.': (r.servicos_executados ?? []).length,
+            'Fotos Atividades': this.countActivityPhotos(r),
+            Ocorrências: (r.ocorrencias ?? []).length,
+            'Clima Manhã': r.clima_manha
+              ? (CLIMA_LABEL[r.clima_manha] ?? r.clima_manha)
+              : '',
+            'Clima Tarde': r.clima_tarde
+              ? (CLIMA_LABEL[r.clima_tarde] ?? r.clima_tarde)
+              : '',
+            'Temp. Mín (°C)': r.temperatura_min ?? '',
+            'Temp. Máx (°C)': r.temperatura_max ?? '',
+            'Condição Terreno': r.condicao_terreno ?? '',
+            'Houve Acidente': r.houve_acidente ? 'Sim' : 'Não',
+            'Houve Paralisação': r.houve_paralisacao ? 'Sim' : 'Não',
+            'Motivo Paralisação': r.motivo_paralisacao ?? '',
+            'Tem PDF': r.pdf_file_key ? 'Sim' : 'Não',
+            'Assinado Responsável': r.assinatura_responsavel ? 'Sim' : 'Não',
+            'Assinado Engenheiro': r.assinatura_engenheiro ? 'Sim' : 'Não',
+            Observações: r.observacoes ?? '',
+            'Programa Amanhã': r.programa_servicos_amanha ?? '',
+          };
+        }),
+      // O RDO traz fotos, vídeos e assinaturas junto com a linha.
+      { batchSize: 100 },
+    );
   }
 
   private getRdoDocumentDate(
