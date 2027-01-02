@@ -163,9 +163,8 @@ export function buildCursorPage<T>(
 }
 
 /**
- * Clamps the requested limit. Always reject limits >100 to prevent abusive
- * queries (the global PaginationClampMiddleware enforces this for query strings,
- * but services that build their own pagination should call this too).
+ * Clamps the requested limit. There is no global cap: every list must limit
+ * its own page, here or through `normalizeOffsetPagination`.
  */
 export function clampCursorLimit(
   requested: number | undefined,

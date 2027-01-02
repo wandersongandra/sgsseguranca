@@ -166,12 +166,11 @@ raiz/
 2. Request Context Middleware
 3. CSRF Middleware
 4. Tenant Middleware
-5. Pagination Clamp Middleware
-6. Admin IP Allowlist
-7. Sentry Trace Middleware
-8. Proto Pollution Middleware
-9. Security Action + Audit Interceptors
-10. AllExceptionsFilter
+5. Admin IP Allowlist
+6. Sentry Trace Middleware
+7. Proto Pollution Middleware
+8. Security Action + Audit Interceptors
+9. AllExceptionsFilter
 
 ---
 
