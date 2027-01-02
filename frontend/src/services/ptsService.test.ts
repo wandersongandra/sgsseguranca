@@ -19,6 +19,9 @@ jest.mock('@/lib/api', () => ({
 
 jest.mock('@/lib/offline-sync', () => ({
   enqueueOfflineMutation: jest.fn(),
+  findQueuedItem: jest.fn(),
+  findServerId: jest.fn(),
+  rememberServerId: jest.fn(),
 }));
 
 describe('ptsService', () => {
@@ -107,6 +110,9 @@ describe('ptsService', () => {
     expect(api.post).toHaveBeenCalledWith(
       '/pts',
       expect.objectContaining({ titulo: 'Espaço Confinado' }),
+      expect.objectContaining({
+        headers: { 'x-idempotency-key': expect.any(String) },
+      }),
     );
     expect(result).toEqual(pt);
   });
@@ -127,7 +133,7 @@ describe('ptsService', () => {
     };
 
     expect(enqueueOfflineMutation).toHaveBeenCalledWith(
-      expect.objectContaining({ url: '/pts', method: 'post', label: 'PT' }),
+      expect.objectContaining({ url: '/pts', method: 'post', label: 'PT: PT Offline' }),
     );
     expect(result.offlineQueued).toBe(true);
   });
@@ -165,7 +171,11 @@ describe('ptsService', () => {
 
     const result = await ptsService.update('pt-1', { titulo: 'PT Atualizada' });
 
-    expect(api.patch).toHaveBeenCalledWith('/pts/pt-1', { titulo: 'PT Atualizada' });
+    expect(api.patch).toHaveBeenCalledWith(
+      '/pts/pt-1',
+      { titulo: 'PT Atualizada' },
+      expect.anything(),
+    );
     expect(result).toEqual(updated);
   });
 
@@ -223,7 +233,11 @@ describe('ptsService', () => {
     };
 
     expect(enqueueOfflineMutation).toHaveBeenCalledWith(
-      expect.objectContaining({ url: '/pts/pt-1', method: 'patch', label: 'PT' }),
+      expect.objectContaining({
+        url: '/pts/pt-1',
+        method: 'patch',
+        label: 'PT: Atualização Offline',
+      }),
     );
     expect(result.offlineQueued).toBe(true);
   });

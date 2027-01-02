@@ -3,12 +3,8 @@ import type { GovernedPdfAccessResponse } from '@/lib/api/generated/governed-con
 import { AxiosError } from 'axios';
 import { User } from './usersService';
 import { CursorPaginatedResponse, PaginatedResponse } from './pagination';
-import { enqueueOfflineMutation } from '@/lib/offline-sync';
-import {
-  omitCompanyId,
-  tenantConfigFromPayload,
-  tenantHeadersFromPayload,
-} from './tenantWriteScope';
+import { documentLabel, saveOrQueue } from '@/lib/offline-write';
+import { normalizeTenantCompanyId, omitCompanyId } from './tenantWriteScope';
 
 type PtOfflineSignatureErrorPayload = {
   code: 'PT_OFFLINE_SIGNATURES_NOT_SUPPORTED';
@@ -559,6 +555,33 @@ export function getPtApprovalBlockedPayload(error: unknown): PtApprovalBlockedPa
   };
 }
 
+type PtWriteData = Omit<
+  Partial<Pt>,
+  'executantes' | 'supervisores_entrada' | 'vigias'
+> & {
+  executantes?: string[];
+  supervisores_entrada?: string[];
+  vigias?: string[];
+};
+
+type PtWriteOptions = {
+  /** `false` quando há assinatura para gravar junto: ela exige conexão. */
+  allowOfflineQueue?: boolean;
+  documentKey?: string;
+  baseUpdatedAt?: string;
+};
+
+const ptWrite = (data: PtWriteData, options?: PtWriteOptions) => ({
+  path: '/pts',
+  data: omitCompanyId(data),
+  label: documentLabel('PT', data.titulo),
+  companyId: normalizeTenantCompanyId(data.company_id),
+  offlineError:
+    options?.allowOfflineQueue === false
+      ? createPtOfflineSignatureBlockedError
+      : undefined,
+});
+
 export const ptsService = {
   findPaginated: async (opts?: {
     page?: number;
@@ -605,97 +628,18 @@ export const ptsService = {
     return response.data;
   },
 
-  create: async (
-    data: Omit<Partial<Pt>, 'executantes' | 'supervisores_entrada' | 'vigias'> & {
-      executantes?: string[];
-      supervisores_entrada?: string[];
-      vigias?: string[];
-    },
-    options?: { allowOfflineQueue?: boolean },
-  ) => {
-    const payload = omitCompanyId(data);
-    const config = tenantConfigFromPayload(data);
-    const tenantHeaders = tenantHeadersFromPayload(data);
-    const localCompanyId = data.company_id;
-    try {
-      const response = config
-        ? await api.post<Pt>('/pts', payload, config)
-        : await api.post<Pt>('/pts', payload);
-      return response.data;
-    } catch (error) {
-      const axiosError = error as AxiosError;
-      if (axiosError.code !== 'ERR_NETWORK') {
-        throw error;
-      }
-      if (options?.allowOfflineQueue === false) {
-        throw createPtOfflineSignatureBlockedError();
-      }
+  create: (data: PtWriteData, options?: PtWriteOptions) =>
+    saveOrQueue<Pt>({
+      ...ptWrite(data, options),
+      documentKey: options?.documentKey,
+    }),
 
-      const queued = await enqueueOfflineMutation({
-        url: '/pts',
-        method: 'post',
-        data: payload,
-        ...(tenantHeaders ? { headers: tenantHeaders } : {}),
-        label: 'PT',
-      });
-
-      return {
-        ...(payload as unknown as Partial<Pt>),
-        ...(localCompanyId ? { company_id: localCompanyId } : {}),
-        id: queued.id,
-        status: ((payload as unknown as Partial<Pt>)?.status || 'Pendente') as Pt['status'],
-        created_at: queued.createdAt,
-        updated_at: queued.createdAt,
-        offlineQueued: true,
-      } as Pt & { offlineQueued: true };
-    }
-  },
-
-  update: async (
-    id: string,
-    data: Omit<Partial<Pt>, 'executantes' | 'supervisores_entrada' | 'vigias'> & {
-      executantes?: string[];
-      supervisores_entrada?: string[];
-      vigias?: string[];
-    },
-    options?: { allowOfflineQueue?: boolean },
-  ) => {
-    const payload = omitCompanyId(data);
-    const config = tenantConfigFromPayload(data);
-    const tenantHeaders = tenantHeadersFromPayload(data);
-    const localCompanyId = data.company_id;
-    try {
-      const response = config
-        ? await api.patch<Pt>(`/pts/${id}`, payload, config)
-        : await api.patch<Pt>(`/pts/${id}`, payload);
-      return response.data;
-    } catch (error) {
-      const axiosError = error as AxiosError;
-      if (axiosError.code !== 'ERR_NETWORK') {
-        throw error;
-      }
-      if (options?.allowOfflineQueue === false) {
-        throw createPtOfflineSignatureBlockedError();
-      }
-
-      const queued = await enqueueOfflineMutation({
-        url: `/pts/${id}`,
-        method: 'patch',
-        data: payload,
-        ...(tenantHeaders ? { headers: tenantHeaders } : {}),
-        label: 'PT',
-      });
-
-      return {
-        ...(payload as unknown as Partial<Pt>),
-        ...(localCompanyId ? { company_id: localCompanyId } : {}),
-        id,
-        created_at: queued.createdAt,
-        updated_at: queued.createdAt,
-        offlineQueued: true,
-      } as Pt & { offlineQueued: true };
-    }
-  },
+  update: (id: string, data: PtWriteData, options?: PtWriteOptions) =>
+    saveOrQueue<Pt>({
+      ...ptWrite(data, options),
+      id,
+      baseUpdatedAt: options?.baseUpdatedAt,
+    }),
 
   replaceSignatures: async (
     id: string,

@@ -7,6 +7,26 @@ import {
 } from './idempotency.service';
 
 describe('IdempotencyService', () => {
+  const originalEnv = { ...process.env };
+  beforeAll(() => {
+    process.env.FIELD_ENCRYPTION_ENABLED = 'true';
+    process.env.FIELD_ENCRYPTION_KEY = 'f'.repeat(64);
+  });
+  afterAll(() => {
+    process.env = originalEnv;
+  });
+
+  /** O que foi gravado na coluna `response_body` ao concluir a operação. */
+  function durableResponse(dataSource: { query: jest.Mock }) {
+    const [, parameters] = (
+      dataSource.query.mock.calls as [string, unknown[]][]
+    ).find(([sql]) => sql.includes('UPDATE idempotency_durable_records'))!;
+    return {
+      body: JSON.parse(parameters[6] as string) as unknown,
+      stored: parameters[7],
+    };
+  }
+
   function createService(options?: {
     ttlSeconds?: number;
     maxResponseBytes?: number;
@@ -165,7 +185,7 @@ describe('IdempotencyService', () => {
   });
 
   it('não armazena corpo de resposta acima do limite configurado', async () => {
-    const { redis, storedValues, service } = createService({
+    const { redis, dataSource, service } = createService({
       maxResponseBytes: 1024,
     });
 
@@ -176,17 +196,13 @@ describe('IdempotencyService', () => {
       'key-1',
       'a'.repeat(64),
       201,
-      { content: 'x'.repeat(2048) },
+      { id: 'relatorio-1', content: 'x'.repeat(2048) },
     );
 
-    const serializedRecord: unknown = storedValues[0];
-    expect(typeof serializedRecord).toBe('string');
-    if (typeof serializedRecord !== 'string') {
-      throw new Error('Registro idempotente não serializado.');
-    }
-    const record = JSON.parse(serializedRecord) as Record<string, unknown>;
-    expect(record.responseStored).toBe(false);
-    expect(record).not.toHaveProperty('body');
+    expect(durableResponse(dataSource)).toEqual({
+      body: { resourceId: 'relatorio-1' },
+      stored: false,
+    });
     expect(redis.set).toHaveBeenCalledWith(
       expect.any(String),
       expect.any(String),
@@ -226,16 +242,73 @@ describe('IdempotencyService', () => {
       { accessToken: 'synthetic-token', result: 'ok' },
     );
 
-    const queryMock = dataSource.query as jest.MockedFunction<
-      (sql: string, ...parameters: unknown[]) => Promise<unknown[]>
-    >;
-    const updateCall = queryMock.mock.calls.find(([sql]) =>
-      sql.includes('UPDATE idempotency_durable_records'),
+    expect(durableResponse(dataSource)).toEqual({ body: {}, stored: false });
+    expect(storedValues.join()).not.toContain('synthetic-token');
+  });
+
+  it('guarda a resposta cifrada no PostgreSQL, fora do Redis, e a devolve igual', async () => {
+    const { dataSource, service, storedValues } = createService();
+    const exam = { id: 'exame-1', paciente: 'Ana Souza', resultado: 'apto' };
+
+    await service.saveResponse(
+      'tenant:t:user:u',
+      'POST',
+      '/medical-exams',
+      'key-exame',
+      'a'.repeat(64),
+      201,
+      exam,
     );
-    expect(updateCall?.[1]).toEqual(expect.arrayContaining([null, false]));
-    const redisRecord = JSON.parse(storedValues[0]) as Record<string, unknown>;
-    expect(redisRecord.responseStored).toBe(false);
-    expect(redisRecord).not.toHaveProperty('body');
+
+    const { body, stored } = durableResponse(dataSource);
+    expect(stored).toBe(true);
+    expect(JSON.stringify(body)).not.toMatch(/Ana Souza|apto/);
+    expect(storedValues.join()).not.toMatch(/Ana Souza|apto/);
+
+    const readBack = (response_body: unknown) => {
+      dataSource.query.mockResolvedValueOnce([
+        {
+          status: 'completed',
+          request_hash: 'a'.repeat(64),
+          response_status: 201,
+          response_body,
+          response_stored: true,
+          created_at: new Date(),
+        },
+      ]);
+      return service.getRecord(
+        'tenant:t:user:u',
+        'POST',
+        '/medical-exams',
+        'k',
+      );
+    };
+    await expect(readBack(body)).resolves.toMatchObject({
+      body: exam,
+      responseStored: true,
+      resourceId: 'exame-1',
+    });
+    // Chave trocada ou dado corrompido: diz que já gravou, sem inventar corpo.
+    await expect(
+      readBack({ ...(body as object), encrypted: 'enc:v1:a:b:c' }),
+    ).resolves.toMatchObject({ responseStored: false, resourceId: 'exame-1' });
+  });
+
+  it('guarda a resposta em que o mesmo objeto aparece duas vezes', async () => {
+    const { dataSource, service } = createService();
+    const company = { id: 'empresa-1' };
+
+    await service.saveResponse(
+      'tenant:t:user:u',
+      'POST',
+      '/dds',
+      'key-dds',
+      'a'.repeat(64),
+      201,
+      { id: 'dds-1', company, site: { id: 'obra-1', company } },
+    );
+
+    expect(durableResponse(dataSource).stored).toBe(true);
   });
 
   it('não usa registros Redis sem autoridade durável no PostgreSQL', async () => {
@@ -310,7 +383,7 @@ describe('IdempotencyService', () => {
             status: 'completed',
             request_hash: requestHash,
             response_status: 201,
-            response_body: { id: 'synthetic-1' },
+            response_body: { encrypted: '{"id":"synthetic-1"}' },
             response_stored: true,
             created_at: new Date(),
           },

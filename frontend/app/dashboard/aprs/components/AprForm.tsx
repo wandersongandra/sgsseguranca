@@ -2221,15 +2221,11 @@ export function AprForm({ id }: AprFormProps) {
         return;
       }
 
-      if (detail.status === "conflict") {
-        toast.error(
-          "Conflito de edição: a APR foi modificada por outro usuário enquanto você estava offline. Recarregue a página e aplique suas alterações novamente.",
-          { duration: 8000 },
-        );
+      if (detail.status === "conflict" || detail.status === "rejected") {
         persistPendingOfflineSync({
           ...draftPendingOfflineSync,
           status: "failed",
-          lastError: detail.error ?? "Conflito de edição simultânea.",
+          lastError: detail.error,
           lastUpdatedAt: now,
         });
         trackAprOfflineTelemetry("offline_conflict", {

@@ -65,6 +65,7 @@ import { PublicValidationGrantService } from '../../shared/services/public-valid
 import { SignaturesService } from '../signatures/signatures.service';
 import { companySummaryColumns } from '../companies/company-summary.select';
 import { dropStaleRelations } from '../../shared/database/stale-relations.util';
+import { RecordBusyException } from '../../shared/exceptions/conflict.exceptions';
 import { brazilMonthSql } from '../../shared/utils/document-calendar.util';
 
 type CatPdfAvailability =
@@ -593,7 +594,7 @@ export class CatsService {
         }
         const delay = retryDelaysMs[attempt];
         if (delay === undefined) {
-          throw new ConflictException(
+          throw new RecordBusyException(
             'Outra operação está em andamento para esta CAT. Tente novamente em instantes.',
           );
         }
@@ -601,7 +602,7 @@ export class CatsService {
       }
     }
 
-    throw new ConflictException(
+    throw new RecordBusyException(
       'Outra operação está em andamento para esta CAT. Tente novamente em instantes.',
     );
   }

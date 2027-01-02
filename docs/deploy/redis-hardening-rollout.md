@@ -99,7 +99,7 @@ de criptografia, por exemplo com `openssl rand -hex 32`.
 
 Os registros idempotentes no tier Rate Limit têm controles adicionais:
 `IDEMPOTENCY_TTL_SECONDS=3600`, `IDEMPOTENCY_MAX_RESPONSE_BYTES=65536` e
-`IDEMPOTENCY_MAX_KEYS_PER_SCOPE=100`. Ajustes devem respeitar os limites
+`IDEMPOTENCY_MAX_KEYS_PER_SCOPE=500`. Ajustes devem respeitar os limites
 validados no bootstrap e a capacidade medida do tier `noeviction`.
 
 O bootstrap executa `PING` e `INFO memory`; portanto, as ACLs dos tiers críticos

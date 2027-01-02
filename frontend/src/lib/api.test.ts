@@ -186,6 +186,119 @@ describe('api client', () => {
     });
   });
 
+  describe('renovação da sessão', () => {
+    const realXhr = window.XMLHttpRequest;
+    const expiredToken = `x.${btoa(JSON.stringify({ exp: 1 }))}.x`;
+
+    /** A renovação sai por um cliente próprio; aqui o navegador responde por ele. */
+    const answerRefreshWith = (status?: number) => {
+      class FakeXhr {
+        status = status ?? 0;
+        responseText = '{}';
+        onloadend: (() => void) | null = null;
+        onerror: ((event: Event) => void) | null = null;
+        open() {}
+        setRequestHeader() {}
+        getAllResponseHeaders = () => '';
+        send() {
+          setTimeout(() =>
+            status ? this.onloadend?.() : this.onerror?.(new Event('error')),
+          );
+        }
+      }
+      window.XMLHttpRequest = FakeXhr as unknown as typeof XMLHttpRequest;
+    };
+
+    beforeEach(() => {
+      sessionStore.set({ userId: 'ana', companyId: 'empresa-1' });
+    });
+
+    afterEach(() => {
+      window.XMLHttpRequest = realXhr;
+    });
+
+    it.each([
+      ['sem sinal', undefined, 'ERR_NETWORK'],
+      ['com o servidor fora', 503, 'ERR_BAD_RESPONSE'],
+      ['com o limite de tentativas atingido', 429, 'ERR_BAD_REQUEST'],
+    ])('%s, mantém a pessoa no sistema', async (_case, status, code) => {
+      tokenStore.set(expiredToken);
+      answerRefreshWith(status);
+
+      const error = (await api
+        .post('/pts', { titulo: 'Solda' })
+        .catch((failure: unknown) => failure)) as AxiosError;
+
+      expect(error.response?.status).toBe(status);
+      expect(error.code).toBe(code);
+      expect(error.config?.url).toBe('/pts');
+      expect(tokenStore.get()).toBe(expiredToken);
+      expect(sessionStore.get()?.userId).toBe('ana');
+    });
+
+    it('mantém a pessoa no sistema quando o sinal cai depois do 401', async () => {
+      tokenStore.set('access-token');
+      answerRefreshWith();
+
+      const error = (await api
+        .post(
+          '/pts',
+          {},
+          {
+            adapter: async (config) => {
+              throw new AxiosError('401', 'ERR_BAD_REQUEST', config, undefined, {
+                status: 401,
+                statusText: 'Unauthorized',
+                data: {},
+                headers: {},
+                config,
+              });
+            },
+          },
+        )
+        .catch((failure: unknown) => failure)) as AxiosError;
+
+      expect(error.code).toBe('ERR_NETWORK');
+      expect(sessionStore.get()?.userId).toBe('ana');
+    });
+
+    it('encerra a sessão quando o servidor recusa a renovação', async () => {
+      tokenStore.set(expiredToken);
+      answerRefreshWith(401);
+
+      await expect(api.post('/pts', {})).rejects.toMatchObject({
+        response: { status: 401 },
+      });
+
+      expect(tokenStore.get()).toBeNull();
+      expect(sessionStore.get()).toBeNull();
+    });
+  });
+
+  it('salvar de novo depois de perder a resposta repete a chave, e depois de gravar não', async () => {
+    tokenStore.set('access-token');
+    sessionStore.set({ userId: 'ana', companyId: 'empresa-1' });
+    const keys: unknown[] = [];
+    const send = (answered: boolean) =>
+      api
+        .post('/dds', { tema: 'Calor' }, {
+          adapter: async (config) => {
+            keys.push(config.headers['x-idempotency-key']);
+            if (!answered) throw new AxiosError('caiu', 'ERR_NETWORK', config);
+            return { data: {}, status: 201, statusText: '', headers: {}, config };
+          },
+        })
+        .catch(() => undefined);
+
+    await send(false);
+    await send(true);
+    await send(true);
+
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
   it('não repete upload marcado quando a API responde 401', async () => {
     tokenStore.set('access-token');
     sessionStore.set({

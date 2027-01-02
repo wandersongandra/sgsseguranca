@@ -85,6 +85,7 @@ import {
   type DdsPdfSource,
   type DdsPdfVideoInput,
 } from './dds-official-pdf';
+import { VersionConflictException } from '../../shared/exceptions/conflict.exceptions';
 
 export const DDS_DOMAIN_METRICS = 'DDS_DOMAIN_METRICS';
 
@@ -793,7 +794,7 @@ export class DdsService {
       dds.version !== undefined &&
       lockedDds.version !== dds.version
     ) {
-      throw new ConflictException(
+      throw new VersionConflictException(
         'O DDS foi modificado por outra operação simultânea. Atualize e tente novamente.',
       );
     }
@@ -848,7 +849,7 @@ export class DdsService {
       );
     } catch (error) {
       if (error instanceof OptimisticLockVersionMismatchError) {
-        throw new ConflictException(
+        throw new VersionConflictException(
           'O DDS foi modificado por outra operação simultânea. Atualize e tente novamente.',
         );
       }
@@ -1697,7 +1698,7 @@ export class DdsService {
       this.assertWorkflowMutable(lockedDds);
       await this.assertNoDdsSignatures(lockedDds, manager);
       if (lockedDds.version !== dds.version) {
-        throw new ConflictException(
+        throw new VersionConflictException(
           'O DDS foi modificado por outra operação simultânea. Atualize e tente novamente.',
         );
       }
@@ -2090,7 +2091,7 @@ export class DdsService {
       );
     } catch (error) {
       if (error instanceof OptimisticLockVersionMismatchError) {
-        throw new ConflictException(
+        throw new VersionConflictException(
           'O DDS foi modificado por outra operação simultânea. Atualize e tente novamente.',
         );
       }

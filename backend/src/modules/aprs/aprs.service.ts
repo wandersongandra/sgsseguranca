@@ -22,7 +22,10 @@ import {
 } from 'typeorm';
 import { jsonToExcelBuffer } from '../../shared/utils/excel.util';
 import { Apr, AprStatus } from './entities/apr.entity';
-import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
+import {
+  assertNotEditedSince,
+  lockAndAssertRowVersion,
+} from '../../shared/database/row-version.util';
 import { AprLog } from './entities/apr-log.entity';
 import {
   AprApprovalStep,
@@ -1987,22 +1990,10 @@ export class AprsService {
     this.assertAprFormMutable(apr);
     await this.assertAprUnsigned(apr.id);
 
-    // Detecção de conflito otimista: rejeita apenas se o registro no banco está
-    // MAIS NOVO que o snapshot que o cliente carregou — sinal de que outro
-    // usuário salvou nesse meio-tempo. A comparação é direcional: um guardTs
-    // adiantado (relógio do cliente à frente) não é conflito, evitando o
-    // falso-positivo do antigo Math.abs. Tolerância cobre rounding de ms.
-    if (updateAprDto._conflict_guard_updated_at) {
-      const guardTs = new Date(
-        updateAprDto._conflict_guard_updated_at,
-      ).getTime();
-      const currentTs = new Date(apr.updated_at).getTime();
-      if (!Number.isNaN(guardTs) && currentTs - guardTs > 1000) {
-        throw new ConflictException(
-          'A APR foi modificada por outro usuário enquanto você estava offline. Recarregue e aplique suas alterações novamente.',
-        );
-      }
-    }
+    assertNotEditedSince(
+      apr.updated_at,
+      updateAprDto._conflict_guard_updated_at,
+    );
     const {
       activities,
       risks,

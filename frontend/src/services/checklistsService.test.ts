@@ -42,7 +42,9 @@ describe('checklistsService', () => {
         titulo: 'Checklist operacional',
         site_id: 'site-1',
       }),
-      { headers: undefined },
+      expect.objectContaining({
+        headers: { 'x-idempotency-key': expect.any(String) },
+      }),
     );
   });
 

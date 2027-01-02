@@ -40,6 +40,27 @@ describe("sanitizeSensitiveDraftValue", () => {
     });
   });
 
+  it("mantem campos que so contem um trecho parecido com o nome sensivel", () => {
+    const draft = {
+      contato_emergencia: "Brigada, ramal 190",
+      carga_horaria: 8,
+      profile_id: "perfil-1",
+      reason: "Chuva forte",
+      itens: [
+        { pergunta: "Linha de vida instalada?", exige_foto_quando_nc: true },
+      ],
+    };
+
+    expect(sanitizeSensitiveDraftValue(draft)).toEqual(draft);
+  });
+
+  it.each(["imageDataUrl", "trabalhador_cpf", "rg", "fotos", "presignedUrl", "emailContato"])(
+    "remove %s",
+    (key) => {
+      expect(sanitizeSensitiveDraftValue({ [key]: "valor" })).toEqual({});
+    },
+  );
+
   it("expira rascunhos locais sensiveis apos a janela definida", () => {
     const savedAt = new Date("2026-05-12T10:00:00.000Z").getTime();
     const expiresAt = getSensitiveDraftExpiresAt(savedAt);

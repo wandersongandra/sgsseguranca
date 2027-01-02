@@ -13,6 +13,7 @@ import { classifyApiRequestTarget, type ApiRequestTarget } from './security/api-
 import { isAdminGeralAccount } from './auth-session-state';
 import { matchesPathSegment } from './route-config';
 import { getBrowserSentrySync } from './sentry/browser-client';
+import { attachSubmissionKey, settleSubmission } from './submission-key';
 import {
   OfflineCapabilityError,
   isOfflineActionAllowed,
@@ -226,6 +227,39 @@ function scheduleLoginRedirect() {
     }
     loginRedirectScheduled = false;
   }, 0);
+}
+
+/**
+ * Só a recusa do servidor encerra a sessão. Sem sinal, o token vence em 15
+ * minutos e não há como renovar: encerrar ali tirava a pessoa do sistema com o
+ * documento aberto, em vez de guardar na fila.
+ */
+function isSessionOver(refreshError: unknown): boolean {
+  if (!axios.isAxiosError(refreshError)) return true;
+  const status = refreshError.response?.status;
+  return status !== undefined && status < 500 && status !== 429;
+}
+
+/** A falha da renovação contada como falha da requisição que esperava por ela. */
+function asFailureOf(
+  config: InternalAxiosRequestConfig,
+  { code, response }: AxiosError,
+): AxiosError {
+  return new AxiosError(
+    'Não foi possível falar com o servidor.',
+    code,
+    config,
+    undefined,
+    response,
+  );
+}
+
+function endSession(): void {
+  tokenStore.clear();
+  sessionStore.clear();
+  authRefreshHint.clear();
+  selectedTenantStore.clear();
+  scheduleLoginRedirect();
 }
 
 function createAuthRequiredError(config: InternalAxiosRequestConfig): AxiosError {
@@ -543,23 +577,18 @@ api.interceptors.request.use(async (config) => {
   clampRequestLimit(config);
 
   if (!token && !isPublicRequest) {
-    tokenStore.clear();
-    sessionStore.clear();
-    authRefreshHint.clear();
-    selectedTenantStore.clear();
-    scheduleLoginRedirect();
+    endSession();
     return Promise.reject(createAuthRequiredError(config));
   }
 
   if (token && !isPublicRequest && shouldRefreshAccessToken(token)) {
     try {
       token = await refreshAccessToken();
-    } catch {
-      tokenStore.clear();
-      sessionStore.clear();
-      authRefreshHint.clear();
-      selectedTenantStore.clear();
-      scheduleLoginRedirect();
+    } catch (refreshError) {
+      if (!isSessionOver(refreshError)) {
+        return Promise.reject(asFailureOf(config, refreshError as AxiosError));
+      }
+      endSession();
       return Promise.reject(createAuthRequiredError(config));
     }
   }
@@ -636,12 +665,18 @@ api.interceptors.request.use(async (config) => {
     }
   }
 
+  attachSubmissionKey(
+    config,
+    normalizeRequestPath(requestUrl),
+    readHeaderValue(config.headers, TENANT_HEADER_NAME),
+  );
   return config;
 });
 
 api.interceptors.response.use(
   (response) => {
     notifyApiStatus(true, response.config?.baseURL);
+    settleSubmission(response.config, response.status);
     return response;
   },
   async (error: AxiosError) => {
@@ -649,6 +684,11 @@ api.interceptors.response.use(
     if (!config) {
       return Promise.reject(error);
     }
+    settleSubmission(
+      config as InternalAxiosRequestConfig,
+      error.response?.status,
+      (error.response?.data as { error?: { code?: string } } | undefined)?.error?.code,
+    );
 
     if (config.skipAutomaticRetry) {
       return Promise.reject(error);
@@ -709,12 +749,17 @@ api.interceptors.response.use(
           };
         }
         return api.request(config);
-      } catch {
-        tokenStore.clear();
-        sessionStore.clear();
-        authRefreshHint.clear();
-        selectedTenantStore.clear();
-        scheduleLoginRedirect();
+      } catch (refreshError) {
+        // Sem token, a sessão já tinha acabado antes de o sinal cair.
+        if (tokenStore.get() && !isSessionOver(refreshError)) {
+          return Promise.reject(
+            asFailureOf(
+              config as InternalAxiosRequestConfig,
+              refreshError as AxiosError,
+            ),
+          );
+        }
+        endSession();
         return Promise.reject(error);
       }
     }

@@ -1,13 +1,34 @@
 'use client';
 
 import { useEffect } from 'react';
-import { registerOfflineSync } from '@/lib/offline-sync';
+import { toast } from 'sonner';
+import { registerOfflineSync, type OfflineItemEvent } from '@/lib/offline-sync';
 
 const SERVICE_WORKER_BUILD_ID =
   process.env.NEXT_PUBLIC_BUILD_ID?.trim() || 'local-dev';
 const SERVICE_WORKER_URL = `/sw.js?build=${encodeURIComponent(SERVICE_WORKER_BUILD_ID)}`;
 
+/** Conta, em qualquer tela, o destino do que foi salvo sem conexão. */
+function announceOfflineItem(event: Event) {
+  const { status, item, error, fromForm } = (event as OfflineItemEvent).detail;
+  if (fromForm) return;
+  if (status === 'sent') {
+    toast.success(`${item.label}: enviado ao servidor.`);
+  }
+  if (status === 'conflict' || status === 'rejected') {
+    toast.error(
+      `${item.label}: ${error} O que você escreveu continua na fila offline.`,
+      { duration: 10_000 },
+    );
+  }
+}
+
 export function PwaBootstrap() {
+  useEffect(() => {
+    window.addEventListener('app:offline-sync-item', announceOfflineItem);
+    return () => window.removeEventListener('app:offline-sync-item', announceOfflineItem);
+  }, []);
+
   useEffect(() => {
     const cleanup = registerOfflineSync();
 

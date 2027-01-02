@@ -6,220 +6,187 @@ const DB_VERSION = 1;
 const KEY_STORE = "sgs-key-store";
 const KEY_NAME = "encryption-key";
 
+type StoreName = "sgs-cache" | "sgs-queue" | "sgs-session";
+
 let _dbPromise: Promise<IDBDatabase> | null = null;
-let _cryptoKey: CryptoKey | null = null;
+let _cryptoKeyPromise: Promise<CryptoKey> | null = null;
 
 function getDB(): Promise<IDBDatabase> {
   if (typeof window === "undefined" || !window.indexedDB) {
     return Promise.reject(new Error("IndexedDB is not supported in this environment"));
   }
 
-  if (_dbPromise) return _dbPromise;
-
-  _dbPromise = new Promise((resolve, reject) => {
+  _dbPromise ??= new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onerror = () => reject(request.error);
     request.onsuccess = () => resolve(request.result);
     request.onupgradeneeded = () => {
       const db = request.result;
-      if (!db.objectStoreNames.contains(KEY_STORE)) {
-        db.createObjectStore(KEY_STORE);
-      }
-      if (!db.objectStoreNames.contains("sgs-cache")) {
-        db.createObjectStore("sgs-cache");
-      }
-      if (!db.objectStoreNames.contains("sgs-queue")) {
-        db.createObjectStore("sgs-queue");
-      }
-      if (!db.objectStoreNames.contains("sgs-session")) {
-        db.createObjectStore("sgs-session");
+      for (const store of [KEY_STORE, "sgs-cache", "sgs-queue", "sgs-session"]) {
+        if (!db.objectStoreNames.contains(store)) {
+          db.createObjectStore(store);
+        }
       }
     };
+  }).catch((error: unknown) => {
+    _dbPromise = null;
+    throw error;
   });
 
   return _dbPromise;
 }
 
-// Inicializa a chave de criptografia de forma segura (extractable: false)
-async function getOrCreateCryptoKey(): Promise<CryptoKey> {
-  if (_cryptoKey) return _cryptoKey;
-
+/** Só termina quando a transação foi gravada: disco cheio aparece no abort. */
+async function run<T>(
+  storeName: StoreName | typeof KEY_STORE,
+  mode: IDBTransactionMode,
+  action: (store: IDBObjectStore) => IDBRequest<T>,
+): Promise<T> {
   const db = await getDB();
-  
-  // Tentar ler a chave persistida
-  const storedKey = await new Promise<CryptoKey | null>((resolve) => {
-    try {
-      const transaction = db.transaction(KEY_STORE, "readonly");
-      const store = transaction.objectStore(KEY_STORE);
-      const req = store.get(KEY_NAME);
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
+  return new Promise<T>((resolve, reject) => {
+    const transaction = db.transaction(storeName, mode);
+    const request = action(transaction.objectStore(storeName));
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onerror = () => reject(transaction.error ?? request.error);
+    transaction.onabort = () => reject(transaction.error ?? request.error);
   });
-
-  if (storedKey) {
-    _cryptoKey = storedKey;
-    return _cryptoKey;
-  }
-
-  // Se não existir, gerar nova chave não-extraível
-  if (typeof window === "undefined" || !window.crypto?.subtle) {
-    throw new Error("Web Crypto API is not supported in this environment");
-  }
-
-  const newKey = await window.crypto.subtle.generateKey(
-    { name: "AES-GCM", length: 256 },
-    false, // extractable: false para segurança contra XSS
-    ["encrypt", "decrypt"]
-  );
-
-  // Salvar a nova chave
-  await new Promise<void>((resolve, reject) => {
-    try {
-      const transaction = db.transaction(KEY_STORE, "readwrite");
-      const store = transaction.objectStore(KEY_STORE);
-      const req = store.put(newKey, KEY_NAME);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    } catch (err) {
-      reject(err);
-    }
-  });
-
-  _cryptoKey = newKey;
-  return _cryptoKey;
 }
 
-// Métodos de Cifra Simétrica AES-GCM
-async function encrypt(plaintext: string): Promise<string> {
-  const key = await getOrCreateCryptoKey();
-  if (typeof window === "undefined" || !window.crypto) {
-    throw new Error("Crypto API not available");
+/**
+ * Chave não extraível, uma por navegador. `add` só grava se ainda não houver
+ * outra: duas abas abertas juntas acabam com a mesma chave, e não com dados que
+ * a outra não consegue ler.
+ */
+async function loadCryptoKey(): Promise<CryptoKey> {
+  const readKey = () =>
+    run<CryptoKey | undefined>(KEY_STORE, "readonly", (store) =>
+      store.get(KEY_NAME),
+    );
+
+  const stored = await readKey();
+  if (stored) return stored;
+
+  if (!window.crypto?.subtle) {
+    throw new Error("Web Crypto API is not supported in this environment");
   }
-  const iv = window.crypto.getRandomValues(new Uint8Array(12));
-  const encoded = new TextEncoder().encode(plaintext);
-  const ciphertext = await window.crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
-    key,
-    encoded
+  const created = await window.crypto.subtle.generateKey(
+    { name: "AES-GCM", length: 256 },
+    false, // extractable: false para segurança contra XSS
+    ["encrypt", "decrypt"],
   );
-  
-  const combined = new Uint8Array(iv.length + new Uint8Array(ciphertext).length);
+
+  try {
+    await run(KEY_STORE, "readwrite", (store) => store.add(created, KEY_NAME));
+    return created;
+  } catch (error) {
+    const fromOtherTab = await readKey();
+    if (fromOtherTab) return fromOtherTab;
+    throw error;
+  }
+}
+
+function getCryptoKey(): Promise<CryptoKey> {
+  _cryptoKeyPromise ??= loadCryptoKey().catch((error: unknown) => {
+    _cryptoKeyPromise = null;
+    throw error;
+  });
+  return _cryptoKeyPromise;
+}
+
+/** Em blocos: espalhar um documento inteiro nos argumentos estoura a pilha. */
+function toBase64(bytes: Uint8Array): string {
+  const block = 0x8000;
+  let binary = "";
+  for (let start = 0; start < bytes.length; start += block) {
+    binary += String.fromCharCode(...bytes.subarray(start, start + block));
+  }
+  return btoa(binary);
+}
+
+async function encrypt(plaintext: string): Promise<string> {
+  const key = await getCryptoKey();
+  const iv = window.crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = new Uint8Array(
+    await window.crypto.subtle.encrypt(
+      { name: "AES-GCM", iv },
+      key,
+      new TextEncoder().encode(plaintext),
+    ),
+  );
+
+  const combined = new Uint8Array(iv.length + ciphertext.length);
   combined.set(iv);
-  combined.set(new Uint8Array(ciphertext), iv.length);
-  
-  // Utilizar Base64 seguro para armazenar a string
-  return "enc:" + btoa(String.fromCharCode(...combined));
+  combined.set(ciphertext, iv.length);
+  return "enc:" + toBase64(combined);
 }
 
 async function decrypt(data: string): Promise<string> {
   if (!data.startsWith("enc:")) return data;
-  const key = await getOrCreateCryptoKey();
-  if (typeof window === "undefined" || !window.crypto) {
-    throw new Error("Crypto API not available");
-  }
-  
-  try {
-    const combined = Uint8Array.from(atob(data.slice(4)), (c) => c.charCodeAt(0));
-    const iv = combined.slice(0, 12);
-    const ciphertext = combined.slice(12);
-    const decrypted = await window.crypto.subtle.decrypt(
-      { name: "AES-GCM", iv },
-      key,
-      ciphertext
-    );
-    return new TextDecoder().decode(decrypted);
-  } catch (err) {
-    logger.error("Falha ao decodificar storage local seguro:", err);
-    throw new Error("Decryption failed");
-  }
+  const key = await getCryptoKey();
+  const combined = Uint8Array.from(atob(data.slice(4)), (c) => c.charCodeAt(0));
+  const decrypted = await window.crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: combined.slice(0, 12) },
+    key,
+    combined.slice(12),
+  );
+  return new TextDecoder().decode(decrypted);
 }
 
-// Interface Geral do Storage Seguro IndexedDB
+/**
+ * Armazenamento cifrado do aparelho.
+ *
+ * `set` é para cópias (cache e rascunho): tira os campos sensíveis e não
+ * interrompe ninguém se falhar. `save` é para o que só existe aqui (a fila do
+ * que foi salvo sem conexão): grava por inteiro e avisa se não conseguir.
+ */
 export const secureOfflineDB = {
-  async get<T>(storeName: "sgs-cache" | "sgs-queue" | "sgs-session", key: string): Promise<T | null> {
+  async get<T>(storeName: StoreName, key: string): Promise<T | null> {
     try {
-      const db = await getDB();
-      const rawEncrypted = await new Promise<string | null>((resolve, reject) => {
-        const transaction = db.transaction(storeName, "readonly");
-        const store = transaction.objectStore(storeName);
-        const req = store.get(key);
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => reject(req.error);
-      });
-
-      if (!rawEncrypted) return null;
-      const decrypted = await decrypt(rawEncrypted);
-      return JSON.parse(decrypted) as T;
+      const encrypted = await run<string | undefined>(storeName, "readonly", (store) =>
+        store.get(key),
+      );
+      return encrypted ? (JSON.parse(await decrypt(encrypted)) as T) : null;
     } catch (err) {
       logger.warn(`Erro na leitura segura do IndexedDB [store: ${storeName}, key: ${key}]:`, err);
       return null;
     }
   },
 
-  async set<T>(storeName: "sgs-cache" | "sgs-queue" | "sgs-session", key: string, value: T): Promise<void> {
-    try {
-      const db = await getDB();
-      const sanitized = sanitizeSensitiveDraftValue(value);
-      const encrypted = await encrypt(JSON.stringify(sanitized));
+  async save<T>(storeName: StoreName, key: string, value: T): Promise<void> {
+    const encrypted = await encrypt(JSON.stringify(value));
+    await run(storeName, "readwrite", (store) => store.put(encrypted, key));
+  },
 
-      await new Promise<void>((resolve, reject) => {
-        const transaction = db.transaction(storeName, "readwrite");
-        const store = transaction.objectStore(storeName);
-        const req = store.put(encrypted, key);
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
-      });
+  async set<T>(storeName: StoreName, key: string, value: T): Promise<void> {
+    try {
+      await secureOfflineDB.save(storeName, key, sanitizeSensitiveDraftValue(value));
     } catch (err) {
       logger.warn(`Erro na gravacao segura do IndexedDB [store: ${storeName}, key: ${key}]:`, err);
     }
   },
 
-  async del(storeName: "sgs-cache" | "sgs-queue" | "sgs-session", key: string): Promise<void> {
+  async del(storeName: StoreName, key: string): Promise<void> {
     try {
-      const db = await getDB();
-      await new Promise<void>((resolve, reject) => {
-        const transaction = db.transaction(storeName, "readwrite");
-        const store = transaction.objectStore(storeName);
-        const req = store.delete(key);
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
-      });
+      await run(storeName, "readwrite", (store) => store.delete(key));
     } catch (err) {
       logger.warn(`Erro ao excluir do IndexedDB [store: ${storeName}, key: ${key}]:`, err);
     }
   },
 
-  async keys(storeName: "sgs-cache" | "sgs-queue" | "sgs-session"): Promise<string[]> {
+  async keys(storeName: StoreName): Promise<string[]> {
     try {
-      const db = await getDB();
-      return await new Promise<string[]>((resolve, reject) => {
-        const transaction = db.transaction(storeName, "readonly");
-        const store = transaction.objectStore(storeName);
-        const req = store.getAllKeys();
-        req.onsuccess = () => resolve((req.result as string[]) || []);
-        req.onerror = () => reject(req.error);
-      });
+      return (await run(storeName, "readonly", (store) => store.getAllKeys())) as string[];
     } catch (err) {
       logger.warn(`Erro ao carregar chaves do IndexedDB [store: ${storeName}]:`, err);
       return [];
     }
   },
 
-  async clear(storeName: "sgs-cache" | "sgs-queue" | "sgs-session"): Promise<void> {
+  async clear(storeName: StoreName): Promise<void> {
     try {
-      const db = await getDB();
-      await new Promise<void>((resolve, reject) => {
-        const transaction = db.transaction(storeName, "readwrite");
-        const store = transaction.objectStore(storeName);
-        const req = store.clear();
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
-      });
+      await run(storeName, "readwrite", (store) => store.clear());
     } catch (err) {
       logger.warn(`Erro ao limpar IndexedDB [store: ${storeName}]:`, err);
     }
-  }
+  },
 };

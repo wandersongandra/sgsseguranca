@@ -74,6 +74,10 @@ import {
   parseNonConformityCivilDate,
   parseNonConformityTimestampDate,
 } from './utils/nonconformity-document-calendar.util';
+import {
+  RecordBusyException,
+  VersionConflictException,
+} from '../../shared/exceptions/conflict.exceptions';
 
 export enum NcStatus {
   ABERTA = 'ABERTA',
@@ -383,7 +387,7 @@ export class NonConformitiesService {
 
     const current = coerceDocumentDate(nc.updated_at);
     if (!current || current.getTime() !== expected.getTime()) {
-      throw new ConflictException(
+      throw new VersionConflictException(
         'A não conformidade foi alterada por outra operação. Recarregue o registro antes de salvar novamente.',
       );
     }
@@ -470,7 +474,7 @@ export class NonConformitiesService {
         }
         const retryDelayMs = NC_ROW_LOCK_RETRY_DELAYS_MS[attempt];
         if (retryDelayMs === undefined) {
-          throw new ConflictException(
+          throw new RecordBusyException(
             'Outra operação está em andamento para esta não conformidade. Tente novamente em instantes.',
           );
         }
@@ -478,7 +482,7 @@ export class NonConformitiesService {
       }
     }
 
-    throw new ConflictException(
+    throw new RecordBusyException(
       'Outra operação está em andamento para esta não conformidade. Tente novamente em instantes.',
     );
   }
@@ -2028,7 +2032,7 @@ export class NonConformitiesService {
         await this.assertNcDocumentMutable(locked);
         const lockedReference = locked.anexos?.[index];
         if (lockedReference !== attachmentReference) {
-          throw new ConflictException(
+          throw new VersionConflictException(
             'A lista de anexos foi alterada por outra operação. Recarregue a não conformidade antes de tentar remover novamente.',
           );
         }
