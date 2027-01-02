@@ -95,7 +95,7 @@
 | Variável | Default | Descrição |
 |----------|---------|-----------|
 | `THROTTLER_ENABLED` | `true` | |
-| `THROTTLER_AUTH_LIMIT` | `5` | /min — login |
+| `THROTTLER_AUTH_LIMIT` | `5` | /min — login, por pessoa em cada endereço |
 | `THROTTLER_PUBLIC_LIMIT` | `10` | /min — rotas públicas |
 | `THROTTLER_API_LIMIT` | `100` | /min — API geral |
 | `THROTTLER_DASHBOARD_LIMIT` | `50` | /min — dashboard |

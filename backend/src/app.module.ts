@@ -483,7 +483,7 @@ export const validationSchema = Joi.object({
     .allow(''),
   REFRESH_TOKEN_TTL_DAYS: Joi.number().integer().min(1).max(3650).optional(),
   JWT_REFRESH_EXPIRATION: Joi.string().default('7d'),
-  REFRESH_THROTTLE_LIMIT: Joi.number().integer().min(1).max(100).default(20),
+  REFRESH_THROTTLE_LIMIT: Joi.number().integer().min(1).max(1000).default(120),
   REFRESH_THROTTLE_TTL: Joi.number()
     .integer()
     .min(1000)
@@ -1162,6 +1162,7 @@ export const validationSchema = Joi.object({
         redis: Redis,
       ): ThrottlerModuleOptions => ({
         storage: new ThrottlerRedisStorageService(redis),
+        errorMessage: 'Muitos pedidos seguidos. Aguarde um minuto.',
         throttlers: [
           {
             name: 'default',

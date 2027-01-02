@@ -366,7 +366,7 @@ Testes de carga em `backend/test/load/` com k6.
 | `CSRF_TOKEN_SECRET` | Min 32 chars |
 | `VALIDATION_TOKEN_SECRET` | Min 32 chars |
 | `PASSWORD_ARGON2_MEMORY_COST_KIB` | 19456 (produção) |
-| `THROTTLER_AUTH_LIMIT` | 5/min (login) |
+| `THROTTLER_AUTH_LIMIT` | 5/min por pessoa (login); 60/min por endereço em `LOGIN_THROTTLE_LIMIT` |
 | `SENTRY_DSN` | Sentry (opcional) |
 | `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile (opcional) |
 | `RESEND_API_KEY` | Resend (email, opcional) |
