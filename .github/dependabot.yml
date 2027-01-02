@@ -91,9 +91,6 @@ updates:
       timezone: "America/Sao_Paulo"
     cooldown:
       default-days: 7
-      semver-major-days: 14
-      semver-minor-days: 7
-      semver-patch-days: 3
     open-pull-requests-limit: 5
     reviewers:
       - "wandersongandra"

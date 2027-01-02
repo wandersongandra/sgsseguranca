@@ -235,7 +235,7 @@ export class PdfService {
         signed_by_user_id: integrityActorUserId,
         company_id: input.companyId || null,
       },
-      ['hash'],
+      ['hash', 'company_id'],
     );
     this.logger.log({
       event: 'pdf_integrity_registered',
