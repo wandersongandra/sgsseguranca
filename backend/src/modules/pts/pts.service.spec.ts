@@ -2294,6 +2294,7 @@ describe('PtsService', () => {
     const lockedPt = {
       ...stalePt,
       titulo: 'Título atual',
+      reprovado_motivo: 'Motivo gravado depois da leitura',
     };
     ptsRepository.findOne.mockResolvedValue(stalePt);
     (companiesRepository.findOne as jest.Mock).mockResolvedValue({
@@ -2339,10 +2340,12 @@ describe('PtsService', () => {
     });
     const auditLogMock = auditService.log as jest.Mock;
     const auditCalls = auditLogMock.mock.calls as Array<
-      [{ changes?: { before?: { titulo?: string } } }]
+      [{ changes?: { before?: { reprovado_motivo?: string } } }]
     >;
     const lastAudit = auditCalls[auditCalls.length - 1]?.[0];
-    expect(lastAudit?.changes?.before?.titulo).toBe('Título atual');
+    expect(lastAudit?.changes?.before?.reprovado_motivo).toBe(
+      'Motivo gravado depois da leitura',
+    );
     const approveAuditOptions = (
       auditLogMock.mock.calls as Array<[unknown, { manager?: unknown }?]>
     ).at(-1)?.[1];
