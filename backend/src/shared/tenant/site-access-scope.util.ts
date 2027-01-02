@@ -32,7 +32,7 @@ export function resolveSiteAccessScope(
   const companyId = context?.companyId?.trim();
   if (!companyId) {
     throw new BadRequestException(
-      `Contexto de empresa nao definido para ${moduleLabel}.`,
+      `Contexto de empresa não definido para ${moduleLabel}.`,
     );
   }
 
@@ -52,7 +52,7 @@ export function resolveSiteAccessScope(
     options?.allowMissingSiteScope !== true
   ) {
     throw new BadRequestException(
-      `Contexto de obra nao definido para ${moduleLabel}.`,
+      `Contexto de obra não definido para ${moduleLabel}.`,
     );
   }
 

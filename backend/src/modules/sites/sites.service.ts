@@ -194,7 +194,7 @@ export class SitesService {
   } {
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'sites',
+      'obras',
       options,
     );
 

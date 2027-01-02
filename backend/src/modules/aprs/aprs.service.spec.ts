@@ -1967,7 +1967,7 @@ describe('AprsService', () => {
       isSuperAdmin: false,
     });
     await expect(service.getAnalyticsOverview()).rejects.toThrow(
-      'Contexto de empresa nao definido para APR.',
+      'Contexto de empresa não definido para APR.',
     );
   });
 

@@ -335,7 +335,7 @@ describe('AprsEvidenceService', () => {
 
     await expect(
       service.uploadRiskEvidence('apr-1', 'risk-1', makeFile(), {}, 'user-1'),
-    ).rejects.toThrow('Contexto de empresa nao definido para APR.');
+    ).rejects.toThrow('Contexto de empresa não definido para APR.');
   });
 
   it('uploadRiskEvidence lança NotFoundException quando item de risco não existe', async () => {

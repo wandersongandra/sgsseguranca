@@ -458,7 +458,9 @@ describe('DossiersService site access scope', () => {
     const service = createService(sitesRepository);
 
     for (const operation of siteOperations(service)) {
-      await expect(operation()).rejects.toThrow('Obra/setor nao encontrado.');
+      await expect(operation()).rejects.toThrow(
+        'Obra ou setor não encontrado.',
+      );
     }
 
     expect(sitesRepository.findOne).toHaveBeenCalledWith({
@@ -478,7 +480,9 @@ describe('DossiersService site access scope', () => {
     const service = createService(sitesRepository);
 
     for (const operation of siteOperations(service)) {
-      await expect(operation()).rejects.toThrow('Obra/setor nao encontrado.');
+      await expect(operation()).rejects.toThrow(
+        'Obra ou setor não encontrado.',
+      );
     }
 
     expect(sitesRepository.findOne).toHaveBeenCalledTimes(5);

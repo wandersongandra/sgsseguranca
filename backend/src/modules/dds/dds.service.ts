@@ -1631,7 +1631,7 @@ export class DdsService {
       ).find((userId) => !participantIds.includes(userId));
       if (invalidParticipant) {
         throw new BadRequestException(
-          'Assinatura recebida para um participante que nao pertence a este DDS.',
+          'Assinatura recebida para um participante que não pertence a este DDS.',
         );
       }
     }
@@ -2315,7 +2315,7 @@ export class DdsService {
   private async assertReadyForFinalDocument(dds: Dds): Promise<void> {
     if (dds.is_modelo) {
       throw new BadRequestException(
-        'Modelos de DDS nao podem receber PDF final. Gere um DDS operacional a partir do modelo.',
+        'Modelos de DDS não podem receber PDF final. Gere um DDS operacional a partir do modelo.',
       );
     }
 

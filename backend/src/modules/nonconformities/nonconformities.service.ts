@@ -1245,7 +1245,7 @@ export class NonConformitiesService {
     const tenantId = this.getTenantIdOrThrow();
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'nao conformidades',
+      'não conformidades',
     );
     const payload = this.buildCreatePayload(createNonConformityDto, tenantId);
     if (!isSiteVisibleToScope(payload.site_id, scope)) {
@@ -1306,7 +1306,7 @@ export class NonConformitiesService {
   }): Promise<NonConformityResponseDto[]> {
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'nao conformidades',
+      'não conformidades',
     );
     const entities = await this.nonConformitiesRepository.find({
       where: {
@@ -1333,7 +1333,7 @@ export class NonConformitiesService {
   }): Promise<OffsetPage<NonConformityResponseDto>> {
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'nao conformidades',
+      'não conformidades',
     );
     const { page, limit, skip } = normalizeOffsetPagination(opts, {
       defaultLimit: 20,
@@ -1381,7 +1381,7 @@ export class NonConformitiesService {
   async countPendingActionItems(companyId?: string): Promise<number> {
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'nao conformidades',
+      'não conformidades',
     );
     const tenantId = companyId || scope.companyId;
     const query = this.nonConformitiesRepository
@@ -1432,7 +1432,7 @@ export class NonConformitiesService {
   async summarizeByStatus(status?: string) {
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'nao conformidades',
+      'não conformidades',
     );
     const query = this.nonConformitiesRepository
       .createQueryBuilder('nc')
@@ -1477,7 +1477,7 @@ export class NonConformitiesService {
   async findOneEntity(id: string): Promise<NonConformity> {
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'nao conformidades',
+      'não conformidades',
     );
     const nonConformity = await this.nonConformitiesRepository.findOne({
       where: {
@@ -1525,7 +1525,7 @@ export class NonConformitiesService {
     );
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'nao conformidades',
+      'não conformidades',
     );
     if (
       payload.site_id !== undefined &&
@@ -1713,7 +1713,7 @@ export class NonConformitiesService {
 
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'nao conformidades',
+      'não conformidades',
     );
     const relevantNonConformities = await this.nonConformitiesRepository.find({
       select: {
@@ -1763,7 +1763,7 @@ export class NonConformitiesService {
   async getWeeklyBundle(filters: WeeklyBundleFilters) {
     const files = await this.listStoredFiles(filters);
     return this.documentBundleService.buildWeeklyPdfBundle(
-      'Nao Conformidade',
+      'Não Conformidade',
       filters,
       files.map((file) => ({
         fileKey: file.fileKey,
@@ -2180,7 +2180,7 @@ export class NonConformitiesService {
   async getMonthlyAnalytics(): Promise<{ mes: string; total: number }[]> {
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'nonconformities',
+      'não conformidades',
       { allowMissingSiteScope: true },
     );
     const qb = this.nonConformitiesRepository
@@ -2317,7 +2317,7 @@ export class NonConformitiesService {
   async exportExcel(): Promise<Buffer> {
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'nonconformities',
+      'não conformidades',
       { allowMissingSiteScope: true },
     );
     const qb = this.nonConformitiesRepository

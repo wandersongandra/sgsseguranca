@@ -245,7 +245,7 @@ export class ReportsService {
   } {
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'relatorios',
+      'relatórios',
     );
 
     return {
@@ -514,7 +514,7 @@ export class ReportsService {
       ],
     });
     if (!company) {
-      throw new NotFoundException('Empresa nao encontrada.');
+      throw new NotFoundException('Empresa não encontrada.');
     }
 
     throwIfAborted(signal);

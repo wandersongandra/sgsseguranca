@@ -2522,7 +2522,7 @@ export class MailService {
 
       return {
         message:
-          'A integracao de e-mail entrou em protecao apos falhas recentes. Aguarde alguns instantes e tente novamente.',
+          'O envio de e-mail foi pausado depois de falhas recentes. Aguarde alguns instantes e tente novamente.',
         code: 'MAIL_PROVIDER_CIRCUIT_OPEN',
         retryAfterSeconds,
       };
@@ -2535,7 +2535,7 @@ export class MailService {
     ) {
       return {
         message:
-          'A integracao de e-mail nao respondeu a tempo. O envio nao foi concluido. Tente novamente em instantes e valide a conectividade do provedor.',
+          'O serviço de e-mail não respondeu a tempo e a mensagem não foi enviada. Tente novamente em instantes.',
         code: 'MAIL_PROVIDER_TIMEOUT',
       };
     }
