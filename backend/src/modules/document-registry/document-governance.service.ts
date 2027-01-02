@@ -319,7 +319,7 @@ export class DocumentGovernanceService {
               : null,
             folderPath: registryEntry?.folder_path || null,
             fileHash: registryEntry?.file_hash || null,
-            ...(input.trailMetadata || {}),
+            ...input.trailMetadata,
           },
         },
         { manager },
