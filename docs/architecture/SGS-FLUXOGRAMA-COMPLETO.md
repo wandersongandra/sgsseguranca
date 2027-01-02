@@ -187,7 +187,7 @@ flowchart TD
     PROXY --> EXPRESS[Compression · Helmet com CSP por nonce<br/>cookie-parser · body até 5 MB<br/>bloqueio de prototype pollution<br/>e de body com mais de 32 níveis]
     EXPRESS --> CSRF{CSRF válido?}
     CSRF -- não --> R403[403]
-    CSRF -- sim --> CTX[RequestContext · SentryTrace<br/>PaginationClamp]
+    CSRF -- sim --> CTX[RequestContext · SentryTrace]
     CTX --> TENANT[TenantMiddleware<br/>x-company-id → AsyncLocalStorage]
     TENANT --> ADMIN{Rota /admin?}
     ADMIN -- sim --> ALLOW{IP na<br/>ADMIN_IP_ALLOWLIST?}
