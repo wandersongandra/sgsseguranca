@@ -35,7 +35,9 @@ export const PLAN_LIMITS = {
 
 export type TenantRateLimitPlan = keyof typeof PLAN_LIMITS;
 
-const DEFAULT_TENANT_RATE_LIMIT_PLAN: TenantRateLimitPlan = 'STARTER';
+// Vale para a empresa inteira. Uma pessoa sozinha passa de 60 pedidos por minuto
+// só abrindo telas, então os planos menores não servem de padrão.
+const DEFAULT_TENANT_RATE_LIMIT_PLAN: TenantRateLimitPlan = 'ENTERPRISE';
 
 const INCR_WITH_TTL_PAIR_SCRIPT = `
   local minuteCount = redis.call('INCR', KEYS[1])
