@@ -479,7 +479,8 @@ describe('PROFILE_PERMISSION_FALLBACK', () => {
     adminWithoutExpenseClose.delete('can_close_expenses');
     expect(tstPermissions).not.toEqual(adminWithoutExpenseClose);
     expect(tstPermissions.has('can_view_companies')).toBe(false);
-    expect(tstPermissions.has('can_view_profiles')).toBe(false);
+    // Concedida pela migration 168: o cadastro de funcionário lê os perfis.
+    expect(tstPermissions.has('can_view_profiles')).toBe(true);
     expect(tstPermissions.has('can_manage_users')).toBe(true);
     expect(tstPermissions.has('can_view_users')).toBe(true);
     expect(tstPermissions.has('can_view_expenses')).toBe(true);

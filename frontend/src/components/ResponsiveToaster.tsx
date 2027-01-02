@@ -8,13 +8,15 @@ export function ResponsiveToaster() {
   const isMobile = useIsMobile();
   const { isAdminGeral } = useAuth();
 
-  const topOffset = isMobile ? 16 : isAdminGeral ? 112 : 80;
+  const topOffset = isAdminGeral ? 112 : 80;
 
   return (
     <Toaster
       theme="light"
-      position={isMobile ? 'bottom-center' : 'top-right'}
+      // No celular, embaixo ficam o menu e os botões de salvar.
+      position={isMobile ? 'top-center' : 'top-right'}
       offset={topOffset}
+      mobileOffset={{ top: 'calc(5.25rem + var(--ds-safe-area-top))' }}
       closeButton
       toastOptions={{
         duration: 4000,

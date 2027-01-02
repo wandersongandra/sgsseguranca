@@ -57,7 +57,7 @@ export function SiteForm({ id }: SiteFormProps) {
     reset,
     setValue,
     setFocus,
-    formState: { errors, isValid, isSubmitting },
+    formState: { errors, isSubmitting },
   } = useForm<SiteFormData>({
     resolver: zodResolver(siteSchema),
     mode: 'onBlur',
@@ -362,7 +362,7 @@ export function SiteForm({ id }: SiteFormProps) {
           </Link>
           <button
             type="submit"
-            disabled={loading || isSubmitting || !isValid}
+            disabled={loading || isSubmitting}
             className="flex items-center rounded-[var(--ds-radius-md)] bg-[var(--ds-color-action-primary)] px-4 py-2 text-sm font-medium text-[var(--ds-color-action-primary-foreground)] transition-colors hover:bg-[var(--ds-color-action-primary-hover)] disabled:opacity-50"
           >
             {loading ? (
