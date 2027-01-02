@@ -1,4 +1,5 @@
 import { createKeyv } from '@keyv/redis';
+import { Logger } from '@nestjs/common';
 import type { Keyv } from 'keyv';
 import {
   assertSecureRedisConnection,
@@ -42,7 +43,7 @@ export function createRedisKeyvCache(
 ): Keyv {
   assertSecureRedisConnection(connection);
 
-  return createKeyv(buildRedisKeyvUrl(connection), {
+  const cache = createKeyv(buildRedisKeyvUrl(connection), {
     connectionTimeout: 10_000,
     // Cache indisponível é um miss. A conexão Keyv permanece real e tenta
     // reconectar; ela não deve derrubar a API nem transformar leitura em 5xx.
@@ -51,4 +52,24 @@ export function createRedisKeyvCache(
     useUnlink: true,
     noNamespaceAffectsAll: false,
   });
+  // Sem ouvinte de erro, o Keyv lança a queda da conexão como exceção que
+  // ninguém trata, e o processo inteiro termina.
+  cache.on('error', warnCacheUnavailable);
+  return cache;
+}
+
+const logger = new Logger('RedisKeyvCache');
+const WARNING_INTERVAL_MS = 30_000;
+let lastWarningAt = 0;
+
+/** Cada leitura falha enquanto o cache está fora: um aviso por vez basta. */
+function warnCacheUnavailable(error: unknown): void {
+  const now = Date.now();
+  if (now - lastWarningAt < WARNING_INTERVAL_MS) return;
+  lastWarningAt = now;
+  logger.warn(
+    `Cache indisponível, a API segue sem ele: ${
+      error instanceof Error ? error.message : String(error)
+    }`,
+  );
 }
