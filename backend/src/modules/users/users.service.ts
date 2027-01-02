@@ -19,7 +19,13 @@ import {
 import { Inject, forwardRef } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository, DeepPartial, SelectQueryBuilder } from 'typeorm';
+import {
+  DeepPartial,
+  EntityManager,
+  In,
+  Repository,
+  SelectQueryBuilder,
+} from 'typeorm';
 import { plainToClass } from 'class-transformer';
 import { User } from './entities/user.entity';
 import { UserSite } from './entities/user-site.entity';
@@ -742,9 +748,24 @@ export class UsersService {
       must_change_password:
         typeof plainTempPassword === 'string' ? true : false,
     } as DeepPartial<User>);
-    const saved = await this.usersRepository.save(user);
-    await this.syncUserSites(saved.id, companyId, requestedSiteIds);
-    await this.syncRbacRoleFromProfile(saved.id, requestedProfileName);
+    const saved = await this.usersRepository.manager.transaction(
+      async (manager) => {
+        const persisted = await manager.getRepository(User).save(user);
+        await this.syncUserSites(
+          manager,
+          persisted.id,
+          companyId,
+          requestedSiteIds,
+        );
+        await this.rbacService.syncUserRoleFromProfileName(
+          manager,
+          persisted.id,
+          requestedProfileName,
+        );
+        return persisted;
+      },
+    );
+    await this.rbacService.invalidateUserAccess(saved.id);
     saved.cpf = this.resolveUserCpf(saved);
     saved.module_access_keys = this.normalizeModuleAccessKeys(
       saved.module_access_keys,
@@ -1564,10 +1585,29 @@ export class UsersService {
     if (nextNormalizedCpf) {
       Object.assign(user, this.buildCpfSecurityPayload(nextNormalizedCpf));
     }
-    const saved = await this.usersRepository.save(user);
-    if (requestedSiteIds) {
-      await this.syncUserSites(saved.id, saved.company_id, requestedSiteIds);
-    }
+    const profileChanged =
+      Boolean(rest.profile_id) && rest.profile_id !== previousProfileId;
+    const saved = await this.usersRepository.manager.transaction(
+      async (manager) => {
+        const persisted = await manager.getRepository(User).save(user);
+        if (requestedSiteIds) {
+          await this.syncUserSites(
+            manager,
+            persisted.id,
+            persisted.company_id,
+            requestedSiteIds,
+          );
+        }
+        if (profileChanged) {
+          await this.rbacService.syncUserRoleFromProfileName(
+            manager,
+            persisted.id,
+            nextProfileName,
+          );
+        }
+        return persisted;
+      },
+    );
     saved.cpf = this.resolveUserCpf(saved);
     saved.module_access_keys = this.normalizeModuleAccessKeys(
       saved.module_access_keys,
@@ -1578,8 +1618,8 @@ export class UsersService {
         (await this.findUserSiteIds(saved.id, saved.company_id)),
     );
 
-    if (rest.profile_id && rest.profile_id !== previousProfileId) {
-      await this.syncRbacRoleFromProfile(id, nextProfileName);
+    if (profileChanged) {
+      await this.rbacService.invalidateUserAccess(id);
     }
     await this.invalidateAuthSessionUserCache(id);
     // Invalida o cache em memória do principal (bridge) para que o próximo
@@ -1592,25 +1632,6 @@ export class UsersService {
     });
 
     return plainToClass(UserResponseDto, saved);
-  }
-
-  private async syncRbacRoleFromProfile(
-    userId: string,
-    profileName?: string,
-  ): Promise<void> {
-    const rbacService = this.rbacService as RbacService & {
-      syncUserRoleFromProfileName?: (
-        userId: string,
-        profileName?: string | null,
-      ) => Promise<void>;
-    };
-
-    if (typeof rbacService.syncUserRoleFromProfileName === 'function') {
-      await rbacService.syncUserRoleFromProfileName(userId, profileName);
-      return;
-    }
-
-    await this.rbacService.invalidateUserAccess(userId);
   }
 
   async updateModuleAccess(
@@ -1714,27 +1735,26 @@ export class UsersService {
   }
 
   private async syncUserSites(
+    manager: EntityManager,
     userId: string,
     companyId: string,
     siteIds: string[],
   ): Promise<void> {
-    await this.userSitesRepository.manager.transaction(async (manager) => {
-      const repository = manager.getRepository(UserSite);
-      await repository.delete({ user_id: userId, company_id: companyId });
-      if (siteIds.length === 0) {
-        return;
-      }
+    const repository = manager.getRepository(UserSite);
+    await repository.delete({ user_id: userId, company_id: companyId });
+    if (siteIds.length === 0) {
+      return;
+    }
 
-      await repository.save(
-        siteIds.map((siteId) =>
-          repository.create({
-            company_id: companyId,
-            user_id: userId,
-            site_id: siteId,
-          }),
-        ),
-      );
-    });
+    await repository.save(
+      siteIds.map((siteId) =>
+        repository.create({
+          company_id: companyId,
+          user_id: userId,
+          site_id: siteId,
+        }),
+      ),
+    );
   }
 
   private async findUserSiteIds(
