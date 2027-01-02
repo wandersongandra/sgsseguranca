@@ -1,5 +1,6 @@
 "use client";
 import { logger } from "@/lib/logger";
+import { extractApiErrorMessage } from "@/lib/error-handler";
 
 import dynamic from "next/dynamic";
 import {
@@ -1798,7 +1799,12 @@ useEffect(() => {
     } catch (error) {
       if (!isCurrent()) return;
       logger.error("Erro ao exportar RDOs para Excel:", error);
-      toast.error("Não foi possível exportar os RDOs para Excel.");
+      toast.error(
+        await extractApiErrorMessage(
+          error,
+          "Não foi possível exportar os RDOs para Excel.",
+        ),
+      );
     }
   };
 

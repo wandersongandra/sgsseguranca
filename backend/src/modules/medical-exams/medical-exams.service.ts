@@ -7,7 +7,7 @@
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { jsonToExcelBuffer } from '../../shared/utils/excel.util';
+import { queryToExcelBuffer } from '../../shared/utils/excel-export.util';
 import {
   MedicalExam,
   type MedicalExamAnnexVExposure,
@@ -760,39 +760,37 @@ export class MedicalExamsService {
     if (!scope.hasCompanyWideAccess) {
       this.applyUserSiteScope(qb, 'user', scope);
     }
-    const exams = await qb.getMany();
-    exams.forEach((item) => this.decryptExamSensitiveFields(item));
-    await this.restoreExamUserNames(exams);
-
     const todayKey = getBrazilDateKey();
-    const rows = exams.map((e) => {
-      const vencKey = getDateKey(e.data_vencimento);
-      const expiringSoonKey = addDaysToDateKey(
-        todayKey,
-        MEDICAL_EXAM_EXPIRY_SOON_DAYS,
-      );
-      const statusVenc = !vencKey
-        ? 'Sem vencimento'
-        : vencKey < todayKey
-          ? 'Vencido'
-          : vencKey <= expiringSoonKey
-            ? 'Vencendo em breve'
-            : 'Em dia';
-      return {
-        Funcionário: e.user?.nome ?? '',
-        Tipo: TIPO_EXAME_LABEL[e.tipo_exame] ?? e.tipo_exame,
-        Resultado: RESULTADO_LABEL[e.resultado] ?? e.resultado,
-        'Exposição Anexo V (NR-7)':
-          EXPOSICAO_ANEXO_V_LABEL[e.exposicao_anexo_v ?? 'nenhuma'] ??
-          'Nenhuma',
-        'Data Realização': formatDateKeyToPtBr(e.data_realizacao),
-        Vencimento: formatDateKeyToPtBr(e.data_vencimento),
-        'Status Vencimento': statusVenc,
-        Médico: e.medico_responsavel ?? '',
-        CRM: e.crm_medico ?? '',
-      };
+    return queryToExcelBuffer(qb, 'Exames', async (exams) => {
+      exams.forEach((item) => this.decryptExamSensitiveFields(item));
+      await this.restoreExamUserNames(exams);
+      return exams.map((e) => {
+        const vencKey = getDateKey(e.data_vencimento);
+        const expiringSoonKey = addDaysToDateKey(
+          todayKey,
+          MEDICAL_EXAM_EXPIRY_SOON_DAYS,
+        );
+        const statusVenc = !vencKey
+          ? 'Sem vencimento'
+          : vencKey < todayKey
+            ? 'Vencido'
+            : vencKey <= expiringSoonKey
+              ? 'Vencendo em breve'
+              : 'Em dia';
+        return {
+          Funcionário: e.user?.nome ?? '',
+          Tipo: TIPO_EXAME_LABEL[e.tipo_exame] ?? e.tipo_exame,
+          Resultado: RESULTADO_LABEL[e.resultado] ?? e.resultado,
+          'Exposição Anexo V (NR-7)':
+            EXPOSICAO_ANEXO_V_LABEL[e.exposicao_anexo_v ?? 'nenhuma'] ??
+            'Nenhuma',
+          'Data Realização': formatDateKeyToPtBr(e.data_realizacao),
+          Vencimento: formatDateKeyToPtBr(e.data_vencimento),
+          'Status Vencimento': statusVenc,
+          Médico: e.medico_responsavel ?? '',
+          CRM: e.crm_medico ?? '',
+        };
+      });
     });
-
-    return jsonToExcelBuffer(rows, 'Exames');
   }
 }

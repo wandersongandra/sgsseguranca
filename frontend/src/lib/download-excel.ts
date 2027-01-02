@@ -1,4 +1,6 @@
+import { toast } from 'sonner';
 import api, { TIMEOUT_EXPORT } from './api';
+import { extractApiErrorMessage } from './error-handler';
 
 export async function fetchExcelBlob(url: string): Promise<Blob> {
   const response = await api.get(url, { responseType: 'blob', timeout: TIMEOUT_EXPORT });
@@ -16,6 +18,13 @@ export function downloadExcelBlob(blob: Blob, filename: string): void {
   URL.revokeObjectURL(href);
 }
 
+/** Baixa a planilha; se não der, mostra o motivo que o servidor informou. */
 export async function downloadExcel(url: string, filename: string): Promise<void> {
-  downloadExcelBlob(await fetchExcelBlob(url), filename);
+  try {
+    downloadExcelBlob(await fetchExcelBlob(url), filename);
+  } catch (error) {
+    toast.error(
+      await extractApiErrorMessage(error, 'Não foi possível baixar a planilha.'),
+    );
+  }
 }

@@ -6,6 +6,7 @@ import { ERASED_PERSON_NAME } from '../../src/modules/users/document-people';
 import { User } from '../../src/modules/users/entities/user.entity';
 import { UsersService } from '../../src/modules/users/users.service';
 import { DocumentRetainedName } from '../../src/shared/entities/document-retained-name.entity';
+import { readExcelBuffer } from '../../src/shared/utils/excel.util';
 import { ProvisioningDataSourceService } from '../../src/shared/database/provisioning-datasource.service';
 import {
   PT_CHECKLIST_CATALOG,
@@ -449,6 +450,14 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
         );
         expect(page.body.data[0][person]).toBeTruthy();
       }
+
+      const sheet = await kit.actors.admin.get('/trainings/export/excel', {
+        expect: 200,
+        binary: true,
+      });
+      const [{ rows }] = await readExcelBuffer(sheet.body as unknown as Buffer);
+      expect(rows.flat()).toContain(worker.nome);
+      expect(rows.flat()).not.toContain(ERASED_PERSON_NAME);
     });
 
     it('mostra a assinatura só onde o nome continua', async () => {
