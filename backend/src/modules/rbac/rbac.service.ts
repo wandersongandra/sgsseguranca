@@ -57,6 +57,9 @@ const TECNICO_FALLBACK_PERMISSIONS = [
   'can_manage_checklists',
   'can_manage_catalogs',
   'can_view_audits',
+  // O técnico faz as auditorias. O banco já concede; sem isto aqui, a tela
+  // abria o formulário e recusava só na hora de salvar.
+  'can_manage_audits',
   'can_view_medical_exams',
   'can_manage_medical_exams',
   'can_view_service_orders',
@@ -100,7 +103,6 @@ const TST_FALLBACK_PERMISSIONS = [
 const SUPERVISOR_FALLBACK_PERMISSIONS = [
   ...TECNICO_FALLBACK_PERMISSIONS,
   // can_approve_apr/reject/finalize já herdados de TECNICO (paridade com PT).
-  'can_manage_audits',
 ] as const;
 
 const GERENTE_FALLBACK_PERMISSIONS = [

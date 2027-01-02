@@ -350,12 +350,7 @@ describeFlows('Fluxos — referência cruzada entre empresas e obras', () => {
       own: companyA,
       foreign: otherSite,
       minimumAttempts: 60,
-      withoutPermission: new Set([
-        '/audits',
-        'PDF final da auditoria',
-        'dossiê da obra',
-        'dossiê da pessoa',
-      ]),
+      withoutPermission: new Set(['dossiê da obra', 'dossiê da pessoa']),
     },
   ])('$who', ({ actor, own, foreign, minimumAttempts, withoutPermission }) => {
     it('recusa cada formulário com uma referência alheia', async () => {

@@ -10,7 +10,10 @@ import {
   PET_MAX_VALIDADE_TOTAL_HORAS,
   type PetEffectiveLimits,
 } from './pt-display';
-import { resolveBrazilCivilDateEndOfDay } from '../../shared/utils/document-calendar.util';
+import {
+  isBrazilCivilDateExpired,
+  resolveBrazilCivilDateEndOfDay,
+} from '../../shared/utils/document-calendar.util';
 
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HOUR_MS = 3_600_000;
@@ -540,7 +543,9 @@ export function collectPetHealthAndTrainingBlockers(params: {
     const status = params.statusMap.get(userId);
     const asoValidApto =
       status?.medicalExam?.status === 'VALIDO' &&
-      status.medicalExam.resultado === 'apto';
+      status.medicalExam.resultado === 'apto' &&
+      // Válido hoje não basta: a PET pode terminar depois do vencimento.
+      !isBrazilCivilDateExpired(status.medicalExam.data_vencimento, ptEnd);
     if (!asoValidApto) {
       asoMissingCount += 1;
     }
@@ -555,8 +560,8 @@ export function collectPetHealthAndTrainingBlockers(params: {
     params.reasons.push(
       formatCountLabel(
         asoMissingCount,
-        'pessoa na PET sem ASO válido com resultado "apto"',
-        'pessoas na PET sem ASO válido com resultado "apto"',
+        'pessoa na PET sem ASO válido com resultado "apto" até o término da permissão',
+        'pessoas na PET sem ASO válido com resultado "apto" até o término da permissão',
       ),
     );
   }
