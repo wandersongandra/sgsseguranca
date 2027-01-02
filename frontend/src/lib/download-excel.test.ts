@@ -19,9 +19,19 @@ describe('downloadExcel', () => {
         statusText: 'Bad Request',
         headers: {},
         config,
-        data: new Blob([
-          JSON.stringify({ message: 'Esta lista passa de 50.000 registros.' }),
-        ]),
+        // O Blob do jsdom não tem text(), que todo navegador tem.
+        data: {
+          text: () =>
+            Promise.resolve(
+              JSON.stringify({
+                success: false,
+                error: {
+                  code: 'BAD_REQUEST',
+                  message: 'Esta lista passa de 50.000 registros.',
+                },
+              }),
+            ),
+        },
       }),
     );
 
